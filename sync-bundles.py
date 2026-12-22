@@ -2,6 +2,7 @@
 """Check or refresh INET's portable copies of shared skills and standards tools."""
 import argparse
 import filecmp
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ opts = parser.parse_args()
 ws = opts.workspace.resolve()
 inet = ws / "inet-skills"
 pairs = [(ws / "standards-tools", inet, Path("bin/inet_process_standards"))]
-shared_names = {"omnetpp-result-analysis", "omnetpp-result-plotting", "omnetpp-eventlog-analysis"}
+shared_names = set(json.loads((ws / "simulation-skills/profile.json").read_text())["skills"])
 for source, target in [(ws / "standards-tools/python/inet/standards", inet / "python/inet/standards"),
                        (ws / "simulation-skills/skills", inet / ".agents/skills")]:
     def inventory(folder):

@@ -161,7 +161,7 @@ For rollback, remove managed links first. Preview `python3 migrate-inet.py PATH 
 
 ## Checks
 
-From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. Validate VS Code permissions independently. The sync check compares the shared sources against portable INET package copies. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
+From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. Validate VS Code permissions independently. The sync check compares the processor and every skill declared in `simulation-skills/profile.json` against the portable INET copies. Edit shared methods in `simulation-skills` and keep project launchers, evidence boundaries and reporting rules in the consumer skills. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
 
 For an alternate workspace pass `--workspace "$ws"` to `sync-bundles.py`. The test suite expects the four sibling repositories beside `worktree-tools`.
 

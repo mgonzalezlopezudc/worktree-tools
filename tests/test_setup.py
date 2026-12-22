@@ -211,6 +211,25 @@ class Worktrees(unittest.TestCase):
         self.setup("--remove")
         self.assertFalse(self.link.is_symlink())
 
+    def test_bundle_sync_checks_all_declared_skills(self):
+        import shutil
+        script = self.base / "worktree-tools/sync-bundles.py"
+        script.parent.mkdir()
+        shutil.copyfile(TOOLS / script.name, script)
+        shared = self.base / "simulation-skills"
+        inet = self.base / "inet-skills"
+        for root in (self.base / "standards-tools", inet):
+            (root / "bin").mkdir(parents=True)
+            (root / "bin/inet_process_standards").touch()
+        for root in (shared, inet / ".agents"):
+            skill = root / "skills/new-method"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("original")
+        (shared / "profile.json").write_text('{"skills": {"new-method": []}}')
+        self.cmd("python3", script)
+        (shared / "skills/new-method/SKILL.md").write_text("changed")
+        self.assertIn("new-method/SKILL.md", self.cmd("python3", script, fail=True))
+
     def test_bundle_sync_preserves_deletions(self):
         import shutil
         script = self.base / "worktree-tools/sync-bundles.py"
@@ -218,6 +237,9 @@ class Worktrees(unittest.TestCase):
         shutil.copyfile(TOOLS / script.name, script)
         source = self.base / "standards-tools/bin/inet_process_standards"
         project = self.base / "inet-skills"
+        shared = self.base / "simulation-skills"
+        shared.mkdir()
+        (shared / "profile.json").write_text('{"skills": {}}')
         target = project / "bin/inet_process_standards"
         for path in (source, target):
             path.parent.mkdir(parents=True)
