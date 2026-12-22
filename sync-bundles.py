@@ -9,8 +9,9 @@ import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--apply", action="store_true", help="copy into clean, tracked fallback paths")
+parser.add_argument("--workspace", type=Path, default=Path(__file__).resolve().parents[1])
 opts = parser.parse_args()
-ws = Path(__file__).resolve().parents[1]
+ws = opts.workspace.resolve()
 inet = ws / "inet-skills"
 pairs = [(ws / "standards-tools", inet, Path("bin/inet_process_standards"))]
 shared_names = {"omnetpp-result-analysis", "omnetpp-result-plotting", "omnetpp-eventlog-analysis"}

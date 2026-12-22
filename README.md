@@ -1,26 +1,75 @@
 # Open an INET or ARDORA worktree
 
+For a new installation, start with [Install on a new machine](#install-on-a-new-machine). The examples use the Bash variables defined there.
+
 Use `worktree-open PATH` for development. It installs or checks the selected links, then opens a new VS Code window. For terminal work run `setup-project --ensure PATH` before starting Codex. Both commands require the worktree root. Start a fresh session after changing skills.
 
 ```bash
-cd "$HOME/workspace/ardora"
+cd "$ardora"
 git worktree add ../ardora-study -b study
 worktree-open ../ardora-study
 setup-project --check ../ardora-study
 ```
 
-A plain Git checkout stays untouched. The old `~/bin/setup-worktrees.sh` now prints usage or previews its explicit arguments. No hook, automatic direnv approval or archive copy runs.
+A plain Git checkout stays untouched. The compatibility command `setup-worktrees.sh` now prints usage or previews its explicit arguments. No hook, automatic direnv approval or archive copy runs.
 
-## Installation and trust
+## Install on a new machine
 
-This host uses Linux, Git, Bash, system Python 3.11+ with PyYAML and a VS Code `code` command. The sibling collections are `inet-skills`, `ardora-skills`, `simulation-skills` and `standards-tools`. The two existing repositories have already been registered. A new clone needs a separate trust decision. Inspect the paths and rerun the configuration command with `--apply` to register them. A regular linked worktree inherits its registration. Registering another clone preserves existing profile paths and snapshot inputs. Review the printed configuration before applying it.
+Use Linux with Git, Bash, GNU coreutils and Python 3.11 or newer. The installer uses `/usr/bin/python3` with PyYAML. The commands on `PATH` use `python3` with PyYAML and jsonschema. On Ubuntu 24.04 these dependencies are available through `sudo apt install git python3 python3-yaml python3-jsonschema`. Install VS Code's `code` command for `worktree-open`. Simulator builds, OMNeT++ test runners and document archives are separate.
+
+Run the following in Bash. Choose an absolute workspace path. Point `inet` and `ardora` at existing project roots you trust. Omit either project flag if you do not use that project. Without project flags the bootstrap installs only the tools and collection configuration.
 
 ```bash
-cd "$HOME/workspace"
-python3 worktree-tools/configure.py --inet inet --ardora ardora
+ws="$HOME/projects"
+inet="$ws/inet"
+ardora="$ws/ardora"
+tools="$ws/worktree-tools"
+mkdir -p "$ws"
+git clone https://github.com/mgonzalezlopezudc/worktree-tools.git "$tools"
+git -C "$tools" rev-parse HEAD
+install_args=(--workspace "$ws" --bin-dir "$HOME/bin" --inet "$inet" --ardora "$ardora")
+/usr/bin/python3 "$tools/bootstrap.py" "${install_args[@]}"
 ```
 
-The configuration lives at `~/.config/worktree-tools/config.json`. Commands in `~/bin` link to this collection's `bin/`, the shared standards processor and INET's feature validator. Ownership records, journals and pins live in `~/.local/state/worktree-tools/`. The tools respect XDG configuration and state locations. Keep these records when relocating a checkout. Review a changed common Git directory before updating the registration.
+Record the printed Git revision. To reproduce a known installation, use `git -C "$tools" switch --detach REVISION` before previewing. Review the clone destinations, command links and project paths. Then install and check the selected projects.
+
+```bash
+/usr/bin/python3 "$tools/bootstrap.py" "${install_args[@]}" --apply
+export PATH="$HOME/bin:$PATH"
+setup-project --check "$inet"
+setup-project --check "$ardora"
+```
+
+Use the printed `PATH` command if you chose another bin directory. The script leaves shell startup files alone. By default it installs companions beside this repository and commands in `~/bin`. Each new clone uses the exact detached commit recorded in [companions.json](companions.json). The script compares the portable copies before registration and refuses conflicting command paths or profile locations. Keep the same workspace and bin options for future runs. Independent installations need separate bin directories and separate `XDG_CONFIG_HOME` and `XDG_STATE_HOME` settings.
+
+Place local archives under `$ws/ardora-standards` and `$ws/inet-standards` for standards work. Live ARDORA lookups support `ARDORA_STANDARDS_ROOT` and `ARDORA_STANDARDS_PROCESSOR` overrides. Snapshot creation requires every configured external input to exist. For a separate compatible INET build, include `--ardora-inet-root PATH` together with `--ardora`.
+
+## Upgrade or roll back
+
+Close active skill sessions. Save the current installer revision and keep the original installation arguments. Use a clean tools checkout and a reviewed full commit ID for `target`. Update the installer first so it reads the matching companion revisions.
+
+```bash
+previous=$(git -C "$tools" rev-parse HEAD)
+echo "$previous"
+git -C "$tools" fetch origin
+git -C "$tools" switch --detach "$target"
+/usr/bin/python3 "$tools/bootstrap.py" "${install_args[@]}" --update
+/usr/bin/python3 "$tools/bootstrap.py" "${install_args[@]}" --update --apply
+```
+
+Review the preview before applying. To roll back, set `target="$previous"` and repeat from the fetch command. Both revisions must include the bootstrap. Only clean detached companions at the expected origin can switch versions. Preserve developer branches and local changes in their own clones. If a change alters the skill selection, inspect `setup-project --repair --dry-run PATH` before applying `--repair` in each affected worktree.
+
+Each repository updates separately. A failed transfer can leave a mixture of revisions. Repeat the same installation after fixing the reported problem or switch back to the recorded revision and repeat with `--update --apply`. Check the selected projects again before resuming work. Rolling back tools leaves archives, simulator builds and project history intact.
+
+## Register additional checkouts
+
+A regular linked worktree inherits its registration. To register another clone with existing tools, preview the command below and repeat with `--apply`. Existing profile paths and snapshot inputs are preserved.
+
+```bash
+/usr/bin/python3 "$tools/configure.py" --workspace "$ws" --inet "$inet" --ardora "$ardora"
+```
+
+The configuration lives at `~/.config/worktree-tools/config.json`. Commands in the selected bin directory link to this collection's `bin/`, the shared standards processor and INET's feature validator. Ownership records, journals and pins live in `~/.local/state/worktree-tools/`. The tools respect XDG configuration and state locations. Keep these records when relocating a checkout. Review a changed common Git directory before updating the registration.
 
 ## Routine operations
 
@@ -46,8 +95,8 @@ While the tree exists, run `setup-project --remove PATH` before `git worktree re
 If Git already removed the tree, use its original absolute path and an existing checkout of the same repository. The command retires only the ownership record. It refuses occupied or registered paths, a surviving private Git directory and pending changes. For a moved tree use `--repair` at its new location instead.
 
 ```bash
-cd "$HOME/workspace/ardora"
-old="$HOME/workspace/ardora-study"
+cd "$ardora"
+old="$(dirname "$ardora")/ardora-study"
 setup-project --retire-missing "$old" --dry-run .
 setup-project --retire-missing "$old" .
 setup-project --prune-excludes --dry-run .
@@ -60,7 +109,7 @@ Review the proposed rules before running `setup-project --prune-excludes .`.
 For INET, activate OMNeT++ and the current checkout in the same shell as the tests. This host has `opp_repl` revision `6da59a87` from the INET CI branch `github_ci` installed in `~/omnetpp/.venv`. A shell without that environment can report missing runners.
 
 ```bash
-cd "$HOME/workspace/inet"
+cd "$inet"
 source "$HOME/omnetpp/setenv" -q && source ./setenv -q
 setup-project --check .
 ```
@@ -68,7 +117,7 @@ setup-project --check .
 For ARDORA, use the worktree's helper. An explicit `INET_ROOT` takes precedence over the registered dependency, then the helper falls back to the sibling `inet`. Clear any inherited override to use the registration. If `ARDORA_ROOT` selects another checkout, unset it or pass `--root PATH` to the helper before the command to select that tree deliberately.
 
 ```bash
-cd "$HOME/workspace/ardora"
+cd "$ardora"
 run="$PWD/.agents/skills/ardora-simulation/scripts/with-ardora"
 cd tutorials/maritime
 env -u INET_ROOT "$run" ardora --release -u Cmdenv -c Step1 -r 0 --result-dir="$(mktemp -d)"
@@ -77,8 +126,7 @@ env -u INET_ROOT "$run" ardora --release -u Cmdenv -c Step1 -r 0 --result-dir="$
 This host has separate release and debug libraries at INET revision `fc85ff93b4` with `VisualizationOsg` enabled. The main INET checkout keeps its own feature selection. To rebuild the separate dependency, activate OMNeT++ and source that clone's `./setenv -q` from its root, then run `make makefiles && make -j4 MODE=release && make -j4 MODE=debug`. To change the registration, preview the command below and repeat with `--apply`. The selection applies to all linked ARDORA worktrees. Check compatibility again when changing branches.
 
 ```bash
-cd "$HOME/workspace"
-python3 worktree-tools/configure.py --ardora ardora \
+/usr/bin/python3 "$tools/configure.py" --workspace "$ws" --ardora "$ardora" \
     --ardora-inet-root "$HOME/.local/share/worktree-tools/inet-fc85ff93b4-osg"
 ```
 
@@ -114,5 +162,7 @@ For rollback, remove managed links first. Preview `python3 migrate-inet.py PATH 
 ## Checks
 
 From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. Validate VS Code permissions independently. The sync check compares the shared sources against portable INET package copies. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
+
+For an alternate workspace pass `--workspace "$ws"` to `sync-bundles.py`. The test suite expects the four sibling repositories beside `worktree-tools`.
 
 The [GitHub Actions workflow](.github/workflows/validate.yml) runs the installer suite and portable copy comparison with pinned sibling repositories. Profile tests resolve both default selections against a temporary project guidance file. Simulator commands are optional for these checks. When updating a companion, review the workflow’s `ref` against the proposed revision.

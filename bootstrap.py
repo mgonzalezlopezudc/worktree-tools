@@ -1,0 +1,168 @@
+#!/usr/bin/python3
+"""Preview or install a matched set of worktree tools and skill collections."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE / "bin/setup-project"
+GITHUB = "https://github.com/mgonzalezlopezudc/"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def clean_detached(git, path):
+    return not git(path, "branch", "--show-current") and not git(path, "status", "--porcelain")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, default=HERE.parent)
+    parser.add_argument("--bin-dir", type=Path, default=Path.home() / "bin")
+    parser.add_argument("--inet", type=Path)
+    parser.add_argument("--ardora", type=Path)
+    parser.add_argument("--ardora-inet-root", type=Path)
+    parser.add_argument("--update", action="store_true", help="allow changing clean detached companions")
+    parser.add_argument("--apply", action="store_true", help="perform the previewed operations")
+    args = parser.parse_args()
+    if args.ardora_inet_root and not args.ardora:
+        parser.error("--ardora-inet-root requires --ardora")
+    if sys.version_info < (3, 11):
+        parser.error("Python 3.11 or newer is required")
+    overrides = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} & os.environ.keys()
+    if overrides:
+        parser.error(f"unset Git overrides {sorted(overrides)}")
+    run("/usr/bin/python3", "-c", "import yaml")
+    run("python3", "-c", "import yaml; from jsonschema import Draft202012Validator")
+    installer = runpy.run_path(str(PROJECT))
+    git = installer["git"]
+    ws = args.workspace.resolve()
+    commands = args.bin_dir.resolve()
+    pins = json.loads((HERE / "companions.json").read_text())
+    if set(pins) != {"inet-skills", "ardora-skills", "simulation-skills", "standards-tools"}:
+        parser.error("unexpected companion set")
+    cfg = installer["read"](installer["CONFIG"], {})
+    if Path(cfg.get("shared", ws / "simulation-skills")).resolve() != ws / "simulation-skills":
+        parser.error("shared skills use another workspace, choose a separate XDG_CONFIG_HOME")
+    for key in ("ardora-default", "inet-default", "inet-walkthrough"):
+        expected = ws / (key.split("-")[0] + "-skills")
+        current = cfg.get("profiles", {}).get(key, expected)
+        if Path(current).resolve() != expected:
+            parser.error(f"existing {key} uses {current}, choose a separate XDG_CONFIG_HOME")
+
+    configure = [sys.executable, HERE / "configure.py", "--workspace", ws]
+    projects = []
+    registrations = set()
+    for family in ("inet", "ardora"):
+        checkout = getattr(args, family)
+        if checkout:
+            root, _, common = installer["repository"](checkout)
+            previous = cfg.get("repositories", {}).get(str(common))
+            if previous and (previous["family"] != family or previous["identity"] != installer["identity"](common)):
+                parser.error(f"conflicting registration for {root}")
+            if common in registrations:
+                parser.error("select distinct Git repositories for INET and ARDORA")
+            registrations.add(common)
+            projects.append(root)
+            configure.extend(["--" + family, root])
+    if args.ardora_inet_root:
+        dep = args.ardora_inet_root.resolve()
+        if not all((dep / p).is_file() for p in ("bin/inet", "setenv", "src/libINET.so")):
+            parser.error(f"expected a built release INET root at {dep}")
+        configure.extend(["--ardora-inet-root", dep])
+
+    links = {name: HERE / "bin" / name for name in ("setup-project", "worktree-open", "setup-worktrees.sh")}
+    links["inet_spec"] = ws / "inet-skills/bin/inet_spec"
+    links["inet_process_standards"] = ws / "standards-tools/bin/inet_process_standards"
+    planned = []
+    for name, revision in pins.items():
+        if not re.fullmatch("[0-9a-f]{40}", revision):
+            parser.error(f"invalid revision for {name}")
+        path = ws / name
+        url = GITHUB + name + ".git"
+        if not os.path.lexists(path):
+            print("Clone", path, revision)
+            planned.append((path, url, revision, None))
+            continue
+        if path.is_symlink() or installer["repository"](path)[0] != path:
+            parser.error(f"unexpected checkout {path}")
+        if git(path, "config", "--get", "remote.origin.url").removesuffix(".git") != url.removesuffix(".git"):
+            parser.error(f"unexpected origin at {path}")
+        if git(path, "status", "--porcelain"):
+            parser.error(f"local changes at {path}")
+        current = git(path, "rev-parse", "HEAD")
+        if current == revision:
+            print("Keep", path, revision)
+            continue
+        if not args.update or git(path, "branch", "--show-current"):
+            parser.error(f"{path} differs from {revision}. Updates require --update and a detached HEAD")
+        print("Update", path, current, "->", revision)
+        planned.append((path, url, revision, current))
+
+    for name, src in links.items():
+        dst = commands / name
+        if os.path.lexists(dst):
+            if not dst.is_symlink() or dst.resolve() != src:
+                parser.error(f"occupied command {dst}")
+        else:
+            print("Link", dst, "->", src)
+    print("Configure", installer["CONFIG"], shlex.join(map(str, configure[2:])))
+    for root in projects:
+        print("Ensure and check", root)
+    print('Shell setup: export PATH=' + shlex.quote(str(commands)) + ':"$PATH"')
+    if not args.apply:
+        print("Preview only. Repeat with --apply to install.")
+        return
+
+    sys.stdout.flush()
+    ws.mkdir(parents=True, exist_ok=True)
+    for path, url, revision, current in planned:
+        if current is None:
+            with tempfile.TemporaryDirectory(dir=ws) as temp:
+                clone = Path(temp) / path.name
+                run("git", "clone", "--quiet", "--no-checkout", url, clone)
+                run("git", "-C", clone, "checkout", "--quiet", "--detach", revision)
+                if os.path.lexists(path):
+                    parser.error(f"destination appeared during clone: {path}")
+                clone.rename(path)
+        else:
+            run("git", "-C", path, "fetch", "--quiet", "origin", revision)
+            if git(path, "rev-parse", "HEAD") != current or not clean_detached(git, path):
+                parser.error(f"checkout changed during update: {path}")
+            run("git", "-C", path, "checkout", "--detach", "--no-overwrite-ignore", revision)
+
+    run(sys.executable, HERE / "sync-bundles.py", "--workspace", ws)
+    for src in links.values():
+        if not src.is_file() or not os.access(src, os.X_OK):
+            parser.error(f"missing executable {src}")
+    run(*configure, "--apply", stdout=subprocess.DEVNULL)
+    commands.mkdir(parents=True, exist_ok=True)
+    for name, src in links.items():
+        dst = commands / name
+        if dst.is_symlink():
+            if dst.resolve() != src:
+                parser.error(f"changed command {dst}")
+        else:
+            dst.symlink_to(src)
+    os.environ["PATH"] = str(commands) + os.pathsep + os.environ["PATH"]
+    for root in projects:
+        run(PROJECT, "--ensure", root)
+        run(PROJECT, "--check", root)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Bootstrap stopped: {error}")
