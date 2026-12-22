@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 1 ]] || { echo 'Usage: worktree-open PATH' >&2; exit 2; }
+root=$(realpath -e -- "$1")
+"$(dirname "$(realpath "$0")")/setup-project" --ensure -- "$root"
+exec code --new-window "$root"

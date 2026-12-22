@@ -1,0 +1,696 @@
+#!/usr/bin/python3
+"""Install selected skills in trusted Git worktrees. Linux, Python 3.11+."""
+import argparse
+import contextlib
+import fcntl
+import graphlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+import yaml
+
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "worktree-tools/config.json"
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "worktree-tools"
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+ACTIONS = ("ensure", "check", "repair", "remove", "recover", "add-excludes", "prune-excludes")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path, default=None):
+    if not path.exists():
+        require(default is not None, f"missing {path}")
+        return default
+    return json.loads(path.read_text())
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic(path, data, mode=0o600):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        os.fchmod(f.fileno(), mode)
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(tmp, path)
+        sync_dir(path.parent)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def save(path, obj):
+    atomic(path, (json.dumps(obj, indent=2, sort_keys=True) + "\n").encode())
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", root, *args],
+                                   stderr=subprocess.STDOUT).decode(errors="surrogateescape").rstrip("\n")
+
+
+def identity(p):
+    st = p.stat()
+    return f"{st.st_dev}-{st.st_ino}"
+
+
+def repository(path):
+    overrides = set(os.environ) & {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                                   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+    require(not overrides, f"unset Git overrides {sorted(overrides)}")
+    root = Path(path).resolve(strict=True)
+    require(Path(git(root, "rev-parse", "--show-toplevel")).resolve() == root, "expected Git worktree root")
+    private = Path(git(root, "rev-parse", "--absolute-git-dir")).resolve(strict=True)
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(strict=True)
+    require(f"worktree {root}" in git(root, "worktree", "list", "--porcelain", "-z").split("\0"),
+            "Git worktree registration mismatch")
+    if private != common:
+        require(private.parent == common / "worktrees" and
+                (private / (private / "gitdir").read_text().strip()).resolve() == root / ".git",
+                "check linked worktree registration")
+    return root, private, common
+
+
+@contextlib.contextmanager
+def lock(path, exclusive, wait):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        flags = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(fd, flags | (0 if wait else fcntl.LOCK_NB))
+        yield
+    finally:
+        os.close(fd)
+
+
+def family_url(url):
+    url = re.sub(r"^(?:ssh://|https?://)?(?:git@)?", "", url.strip()).rstrip("/")
+    return url.replace(":", "/", 1).removesuffix(".git")
+
+
+def select(args, cfg, root, entry, old):
+    families = {entry["family"]}
+    urls = git(root, "remote", "-v").splitlines()
+    for line in urls:
+        if line.endswith("(fetch)"):
+            url = family_url(line.split("\t", 1)[1][:-8])
+            if url in cfg.get("remotes", {}):
+                families.add(cfg["remotes"][url])
+    signals = sorted(families)
+    if (old and old["signals"] != signals) or (len(signals) > 1 and not old):
+        require(args.profile and (not old or args.reassign), f"conflicting project signals {signals}")
+    profile = args.profile or old.get("profile", entry["profile"])
+    require(profile in cfg["profiles"], f"unknown profile {profile}")
+    if old and old["profile"] != profile:
+        require(args.reassign and args.repair, "changing profile requires --repair --reassign --profile")
+    mode = args.mode or old.get("mode", "live")
+    pin = (args.pin or old.get("pin")) if mode == "pinned" else None
+    require(not args.pin or mode == "pinned", "use --mode pinned with --pin")
+    require(mode == "live" or pin and NAME.fullmatch(pin), "supply a valid pin")
+    if old and (mode, pin) != (old["mode"], old["pin"]):
+        require(args.repair, "changing mode or pin requires --repair")
+    return dict(profile=profile, signals=signals, mode=mode, pin=pin)
+
+
+def files(path, *, external=False):
+    require(path.is_dir() and not path.is_symlink(), f"expected source directory {path}")
+    # External inputs can be repositories or linked worktrees. Git bookkeeping
+    # changes independently of the files that the tools actually consume.
+    def entries():
+        for child in path.iterdir():
+            if external and child.name == ".git":
+                continue
+            yield child
+            if not child.is_symlink() and child.is_dir():
+                yield from child.rglob("*")
+
+    for item in sorted(entries()):
+        if "__pycache__" in item.parts or item.suffix == ".pyc":
+            continue
+        require(not item.is_symlink(), f"unexpected nested source link {item}")
+        if item.is_file():
+            yield item
+
+
+def digest(path, *, external=False):
+    h = hashlib.sha256()
+    for item in files(path, external=external) if path.is_dir() else [path]:
+        h.update(os.fsencode(str(item.relative_to(path))) + b"\0")
+        h.update(bytes([item.stat().st_mode & 0o111]))
+        with item.open("rb") as f:
+            h.update(hashlib.file_digest(f, "sha256").digest())
+    return h.hexdigest()
+
+
+def skill_name(path):
+    fields = path.read_text().split("---", 2)
+    require(len(fields) == 3 and not fields[0].strip(), f"bad frontmatter {path}")
+    data = yaml.safe_load(fields[1])
+    require(isinstance(data, dict) and data.get("description") and NAME.fullmatch(data.get("name", "")),
+            f"invalid skill {path}")
+    return data["name"]
+
+
+def expand(profiles, name, stack=()):
+    require(name not in stack, f"profile cycle at {name}")
+    spec = profiles[name]
+    result = set(spec["skills"])
+    for parent in spec.get("extends", []):
+        result.update(expand(profiles, parent, stack + (name,)))
+    return result
+
+
+def source_map(cfg, profile, root):
+    project = Path(cfg["profiles"][profile]).resolve(strict=True)
+    shared = Path(cfg["shared"]).resolve(strict=True)
+    spec = read(project / "worktree-profile.json")
+    shared_spec = read(shared / "profile.json")
+    common = shared_spec["skills"]
+    selected = spec["profiles"][profile]
+    links, deps, tools = {}, {}, set()
+    definitions = {}
+    if "manifest" in spec:
+        manifest = yaml.safe_load((project / spec["manifest"]).read_text())
+        selected = expand(manifest["profiles"], selected)
+        definitions = manifest["skills"]
+        require((root / manifest["project_guidance"]["entrypoint"]).is_file(), "missing INET project guidance")
+        support = manifest["verification_results"]
+        for rel in [*manifest["shared_resources"], support["schema"], support["adapter"]]:
+            links[rel] = project / rel
+    require(set(spec["shared"]) <= common.keys(), "unknown shared skill")
+    names = set(selected) | set(spec["shared"])
+    for name in sorted(names):
+        require(NAME.fullmatch(name), f"invalid skill name {name}")
+        rel = ".agents/skills/" + name
+        source = shared / "skills" / name if name in common else project / rel
+        require(skill_name(source / "SKILL.md") == name, f"skill name mismatch {name}")
+        links[rel] = source
+        info = definitions.get(name, {})
+        deps[name] = common.get(name, info.get("dependencies", []))
+        if name in common:
+            require(set(deps[name]) <= common.keys(), f"project dependency in {name}")
+        tools.update(info.get("required_tools", []))
+        resources = (shared_spec if name in common else spec).get("resources", {}).get(name, [])
+        for resource in set(info.get("resources", [])) | set(resources):
+            path = source / resource
+            require(path.is_file() and path.resolve().is_relative_to(source), f"missing or unsafe {path}")
+            if path.name in ("with-ardora", "lookup"):
+                require(os.access(path, os.X_OK), f"not executable {path}")
+        if info.get("requires_tracked_files"):
+            for path in info["checkout_requirements"]["required"]:
+                require((root / path).is_file(), f"missing {path}")
+                git(root, "ls-files", "--error-unmatch", "--", path)
+    order = set(graphlib.TopologicalSorter(deps).static_order())
+    require(order == names, f"missing skill dependencies {sorted(order - names)}")
+    for rel, src in links.items():
+        require(src.resolve(strict=True) == src and (src.is_relative_to(project) or src.is_relative_to(shared)),
+                f"source escapes trusted collection {src}")
+    missing = [t for t in sorted(tools) if not shutil.which(t) and
+               not os.access(root / "bin" / t, os.X_OK) and not os.access(project / "bin" / t, os.X_OK)]
+    if missing:
+        print("Unavailable task commands:", ", ".join(missing), file=sys.stderr)
+    return links
+
+
+LOOKUP = ".agents/skills/ardora-standards/scripts/lookup"
+
+
+def lookup_bindings(inputs):
+    # Take both paths from the hashed inputs, even outside the default workspace.
+    def directory(name):
+        matches = [Path(p) for p in inputs if Path(p).name == name]
+        require(len(matches) == 1, f"expected one pinned {name} directory")
+        path = matches[0]
+        require(path.is_dir() and path.resolve() == path, f"expected canonical directory {path}")
+        return path
+
+    archive = directory("ardora-standards")
+    processor = directory("standards-tools") / "bin/inet_process_standards"
+    require(processor.is_file() and os.access(processor, os.X_OK), f"missing processor {processor}")
+    return ("readonly ARDORA_STANDARDS_ROOT=" + shlex.quote(str(archive)) + "\n"
+            "readonly ARDORA_STANDARDS_PROCESSOR=" + shlex.quote(str(processor)) + "\n")
+
+
+def pin_map(pin, profile, root):
+    base = STATE / "pins" / pin
+    manifest = base / "manifest.json"
+    require(digest(manifest) == (base / "manifest.sha256").read_text().strip(),
+            "pinned manifest changed or unverified")
+    record = read(manifest)
+    require(record["profile"] == profile, "pin belongs to another profile")
+    require(digest(base / "content") == record["sha256"], "pinned content drift")
+    lookup = base / "content" / LOOKUP
+    if lookup.exists():
+        require(lookup.read_text().partition("\n")[2].startswith(lookup_bindings(record["inputs"])),
+                "unbound standards lookup, create a new pin")
+    for name in ("ARDORA_STANDARDS_PROCESSOR", "ARDORA_STANDARDS_ROOT", "INET_STANDARDS_CORPUS",
+                 "INET_STANDARDS_PAGES", "standards_root", "corpus"):
+        require(not os.environ.get(name), f"unset {name} before using a pin")
+    if (base / "content/.agents/skills/inet-project-guidance").exists():
+        require((root / "doc/project/README.md").is_file(), "missing INET guidance")
+    if (base / "content/.agents/skills/inet-80211-walkthrough-writer").exists():
+        for filename in ("wifi_analysis.py", "README.md"):
+            path = "examples/ieee80211/analysis/" + filename
+            require((root / path).is_file(), f"missing {path}")
+            git(root, "ls-files", "--error-unmatch", "--", path)
+    for raw, expected in record["inputs"].items():
+        require(digest(Path(raw), external=True) == expected, f"pinned input drift {raw}")
+    return {rel: checked(base / "content", rel) for rel in record["links"]}
+
+
+def snapshot(cfg, root, profile, pin):
+    require(NAME.fullmatch(pin), "invalid pin")
+    links = source_map(cfg, profile, root)
+    parent = STATE / "pins"
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    dest = parent / pin
+    require(not os.path.lexists(dest), "pin already exists")
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        base = Path(tmp)
+        for rel, src in links.items():
+            out = base / "content" / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(src, out, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            else:
+                shutil.copy2(src, out)
+            require(digest(src) == digest(out), f"copy changed {src}")
+        inputs = {path: digest(Path(path), external=True) for path in cfg.get("inputs", [])}
+        lookup = base / "content" / LOOKUP
+        if lookup.exists():
+            # Bind the copy itself so a later shell cannot redirect a checked pin.
+            header, _, body = lookup.read_text().partition("\n")
+            require(header == "#!/usr/bin/env bash", "unexpected lookup interpreter")
+            lookup.write_text(header + "\n" + lookup_bindings(inputs) + body)
+        save(base / "manifest.json", dict(profile=profile, links=list(links), inputs=inputs,
+                                         sha256=digest(base / "content")))
+        checksum = digest(base / "manifest.json")
+        atomic(base / "manifest.sha256", (checksum + "\n").encode(), 0o400)
+        (base / "manifest.json").chmod(0o400)
+        for item in (base / "content").rglob("*"):
+            item.chmod(item.stat().st_mode & ~0o222)
+        base.rename(dest)
+    print("Created", dest)
+
+
+def checked(root, rel):
+    path = Path(rel)
+    require(path.parts and path.parts[0] == ".agents" and ".." not in path.parts and len(path.parts) >= 3,
+            f"invalid destination {rel}")
+    for parent in path.parents:
+        p = root / parent
+        require(not p.is_symlink() and (not p.exists() or p.is_dir()), f"unsafe parent {p}")
+    return root / path
+
+
+def inspect(path):
+    if path.is_symlink():
+        st = path.lstat()
+        return [os.readlink(path), st.st_dev, st.st_ino, st.st_ctime_ns]
+    require(not path.exists(), f"unmanaged entry {path}")
+    return None
+
+
+def tracked(root):
+    paths = set(git(root, "ls-files", "-z", "--", ".agents").split("\0"))
+    paths.update(git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ".agents").split("\0"))
+    return paths - {""}
+
+
+def vacant_git(rel, paths):
+    require(not any(p == rel or p.startswith(rel + "/") or rel.startswith(p + "/") for p in paths),
+            f"tracked or staged collision {rel}")
+
+
+def ownership(root, key, old, target, paths):
+    path = checked(root, key)
+    vacant_git(key, paths)
+    seen = inspect(path)
+    require(seen is None or seen == old, f"unmanaged or replaced link {path}")
+    if target is not None and seen is not None and seen[0] == str(target):
+        return seen, False
+    return seen, target is not None or seen is not None
+
+
+def collisions(root, wanted, previous):
+    selected = {Path(rel).name for rel in wanted if rel.startswith(".agents/skills/")}
+    for rel in git(root, "ls-files", "-z", "--cached", "--others",
+                   "--", ":(glob)*/**/.agents/skills/*/SKILL.md",
+                   ":(glob)*/**/.agents/skills/*").split("\0"):
+        # Codex also discovers ignored skills and links to skill directories.
+        path = root / rel
+        if rel and path.is_symlink() and path.parent.name == "skills":
+            path = path / "SKILL.md"
+        if rel and path.name == "SKILL.md" and path.is_file():
+            require(skill_name(path) not in selected, f"duplicate nested skill {rel}")
+    for folder in (HOME / ".agents/skills", root / ".agents/skills"):
+        for p in folder.glob("*/SKILL.md"):
+            if p.parent.is_relative_to(root) and str(p.parent.relative_to(root)) in previous:
+                continue
+            name = skill_name(p)
+            require(name not in selected, f"duplicate visible skill {name} at {p}")
+
+
+def finish(journal):
+    journal.unlink()
+    sync_dir(journal.parent)
+
+
+def recover(root, journal, state):
+    tx = read(journal)
+    require(tx.get("root_id") == identity(root), "journal belongs to a different worktree")
+    current = read(state, {})
+    done = current.get("transaction") == tx["id"]
+    prior = tx["before"]
+    require(done or current.get("transaction") == prior.get("transaction"), "unexpected ownership state")
+    paths = tracked(root)
+    for op in reversed(tx["ops"]):
+        rel = op["key"]
+        vacant_git(rel, paths)
+        path = checked(root, rel)
+        tmp = checked(root, op["stage"])
+        seen, staged = inspect(path), inspect(tmp)
+        before = op["old"]
+        if staged and seen and before and seen[:3] == staged[:3] == before[:3] and not done:
+            # The process stopped between linking the backup and unlinking the original.
+            tmp.unlink()
+            prior["links"][rel] = op["old"] = inspect(path)
+            save(journal, tx)
+            continue
+        if staged:
+            require(before and staged[:3] == before[:3] and
+                    staged == op.get("staged", staged), f"staging conflict {tmp}")
+        if done:
+            require(seen == op.get("new"), f"changed since publication {path}")
+            if staged:
+                tmp.unlink()
+        else:
+            if seen and seen == op.get("new"):
+                path.unlink()
+                seen = None
+            if staged:
+                require(seen is None, f"recovery conflict {path}")
+                os.link(tmp, path, follow_symlinks=False)
+                tmp.unlink()
+                prior["links"][rel] = op["old"] = inspect(path)
+                save(journal, tx)
+            else:
+                require(seen == before, f"ambiguous change {path}")
+        if path.parent.exists():
+            sync_dir(path.parent)
+    if not done:
+        for folder in sorted(tx["dirs"], key=len, reverse=True):
+            p = checked(root, folder + "/placeholder/file").parent.parent
+            if p.is_dir() and identity(p) == tx["dirs"][folder] and not any(p.iterdir()):
+                p.rmdir()
+        save(state, prior)
+    finish(journal)
+
+
+def apply(root, state, journal, prior, after, changes):
+    tx = dict(id=uuid.uuid4().hex, before=prior, ops=[], dirs={}, root_id=identity(root))
+    after["transaction"] = tx["id"]
+    save(journal, tx)
+    for key, old, target in changes:
+        path = checked(root, key)
+        for parent in reversed(Path(key).parents):
+            p = root / parent
+            if not p.exists():
+                p.mkdir()
+                tx["dirs"][str(parent)] = identity(p)
+                save(journal, tx)
+        tmp = path.with_name(".previous-" + uuid.uuid4().hex)
+        op = dict(key=key, old=old, target=target, stage=str(tmp.relative_to(root)))
+        tx["ops"].append(op)
+        save(journal, tx)
+        vacant_git(key, tracked(root))
+        require(inspect(checked(root, key)) == old, f"changed before update {path}")
+        if old:
+            os.link(path, tmp, follow_symlinks=False)
+            require(inspect(tmp)[:3] == old[:3] == inspect(path)[:3], "changed link")
+            path.unlink()
+            op["staged"] = inspect(tmp)
+            save(journal, tx)
+        if target:
+            path.symlink_to(target)
+            after["links"][key] = op["new"] = inspect(path)
+        sync_dir(path.parent)
+        save(journal, tx)
+    validate_links(root, after["links"])
+    save(state, after)
+    recover(root, journal, state)
+
+
+def validate_links(root, links):
+    paths = tracked(root)
+    for rel, expected in links.items():
+        vacant_git(rel, paths)
+        path = checked(root, rel)
+        require(inspect(path) == expected and path.exists(), f"check failed {path}")
+
+
+def verify_rule(content, rel, block):
+    # In a file without a final newline the separator belongs to the next
+    # block. Matching bytes alone would accept a suffix added to the rule.
+    marker, rule = block.strip(b"\n").split(b"\n")
+    lines = content.split(b"\n")
+    require(rule == os.fsencode("/" + rel) and lines.count(marker) == lines.count(rule) == 1
+            and lines.index(rule) == lines.index(marker) + 1 and content.count(block) == 1,
+            f"owned rule edited or duplicated: {rel}")
+
+
+def exclusions(root, common, base, old, args, write):
+    path = common / "info/exclude"
+    require(path.resolve() == path and path.parent.is_dir(), "redirected or missing Git info directory")
+    record = base / "rules.json"
+    pending = base / "rules.pending"
+    before = path.read_bytes() if path.exists() else None
+    data = read(record, {})
+    if pending.exists():
+        require(args.recover, "unfinished shared exclusion edit, use --recover")
+        tx = read(pending)
+        require(before in (bytes.fromhex(tx["new"]), bytes.fromhex(tx["old"]) if tx["old"] is not None else None),
+                "shared exclusions changed during recovery")
+        if write:
+            if before == bytes.fromhex(tx["new"]):
+                save(record, tx["record"])
+            finish(pending)
+        return
+    if not (args.add_excludes or args.prune_excludes):
+        return
+    trees = git(root, "worktree", "list", "--porcelain", "-z").split("\0")
+    print("Shared exclusions affect", [t[9:] for t in trees if t.startswith("worktree ")])
+    content = before or b""
+    for rel, block in data.items():
+        verify_rule(content, rel, block.encode())
+    if args.add_excludes:
+        require(old.get("active"), "ensure this tree first")
+        validate_links(root, old["links"])
+        # A checkout's .gitignore takes precedence over info/exclude.
+        result = subprocess.run(["git", "-C", root, "check-ignore", "--no-index", "-v", "-z", "--stdin"],
+                                input=b"".join(os.fsencode(key) + b"\0" for key in old["links"]),
+                                capture_output=True)
+        require(result.returncode in (0, 1), os.fsdecode(result.stderr))
+        fields = result.stdout.split(b"\0")[:-1]
+        for source, _, pattern, name in zip(*[iter(fields)] * 4, strict=True):
+            require(not pattern.startswith(b"!"),
+                    f"conflicting negation for {os.fsdecode(name)} in {os.fsdecode(source)}")
+        for rel in sorted(old["links"]):
+            require(re.fullmatch(r"[a-zA-Z0-9._/-]+", rel), f"unsafe rule {rel}")
+            rule = "/" + rel
+            if rel in data:
+                continue
+            if rule.encode() in content.splitlines():
+                continue
+            block = "# worktree-tools " + uuid.uuid4().hex + "\n" + rule + "\n"
+            if content and not content.endswith(b"\n"):
+                block = "\n" + block.rstrip("\n")
+            content += block.encode()
+            print("add exclusion", rule)
+            data[rel] = block
+    else:
+        users = set()
+        for f in base.glob("tree-*.json"):
+            entry = read(f)
+            if entry.get("active"):
+                require("worktree " + entry["root"] in trees and
+                        identity(Path(entry["root"])) == entry["root_id"], f"reconcile {entry['root']} with --repair or --retire-missing first")
+                users.update(entry["links"])
+        for rel in sorted(data.keys() - users):
+            print("prune exclusion", "/" + rel)
+            block = data.pop(rel).encode()
+            content = content.replace(block, b"")
+    if content == (before or b""):
+        return
+    print("Update", path, "owned rules", len(data))
+    if write:
+        require((path.read_bytes() if path.exists() else None) == before, "exclude file changed")
+        save(pending, dict(old=before.hex() if before is not None else None, new=content.hex(), record=data))
+        atomic(path, content, stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644)
+        save(record, data)
+        finish(pending)
+
+
+def retire_missing(root, common, base, missing, write):
+    # A moved tree retains its private Git directory. Never infer deletion
+    # from a missing checkout path alone, or inspect files at a replacement.
+    path = Path(missing)
+    require(path.is_absolute() and path.resolve() == path, "use the original absolute worktree path")
+    matches = []
+    for state in base.glob("tree-*.json"):
+        record = read(state)
+        if record.get("active") and record["root"] == str(path):
+            matches.append((state, record))
+    require(len(matches) == 1, "expected exactly one active record for the missing worktree")
+    state, record = matches[0]
+    require(record["common"] == str(common) and state.stem != "tree-" + identity(common),
+            "expected a linked worktree of this repository")
+    trees = git(root, "worktree", "list", "--porcelain", "-z").split("\0")
+    require("worktree " + str(path) not in trees and not os.path.lexists(path),
+            "worktree path still registered or occupied")
+    private = common / "worktrees"
+    require(not private.is_symlink(), "redirected worktrees directory")
+    if private.exists():
+        for entry in private.iterdir():
+            require("tree-" + identity(entry) != state.stem, "private Git directory still exists")
+    print("Retire missing worktree record", path, state)
+    if write:
+        save(state, dict(record, active=False, links={}, transaction=uuid.uuid4().hex))
+
+
+def run(args):
+    root, private, common = repository(args.path)
+    cfg = read(CONFIG, {})
+    entry = cfg.get("repositories", {}).get(str(common))
+    trusted = entry and entry["identity"] == identity(common)
+    require(trusted or args.remove or args.recover, f"untrusted Git directory {common}")
+    base = STATE / identity(common)
+    key = "tree-" + identity(private)
+    state, journal = base / (key + ".json"), base / (key + ".pending")
+    action = args.retire_missing is not None or any(getattr(args, a.replace("-", "_")) for a in ACTIONS)
+    write = not args.dry_run and not args.check and action
+    shared = bool(args.retire_missing) or args.add_excludes or args.prune_excludes or args.recover
+    with lock(common, shared, write), lock(root, True, write):
+        require(repository(root) == (root, private, common), "Git registration changed")
+        record = read(state, {})
+        old = record if record.get("active") else {}
+        require(not old or old["root_id"] == identity(root), "worktree identity mismatch")
+        if not trusted:
+            require((args.remove and old and old["common"] == str(common)) or
+                    (args.recover and journal.exists() and not (base / "rules.pending").exists()),
+                    f"no matching local ownership record for {root}")
+        if (base / "rules.pending").exists():
+            return exclusions(root, common, base, old, args, write)
+        if journal.exists():
+            require(args.recover, "unfinished transaction, inspect and use --recover")
+            print("Recover", journal)
+            if write:
+                recover(root, journal, state)
+            return
+        if args.recover:
+            print("No pending transaction")
+            return
+        if old and (old["root"] != str(root) or old["common"] != str(common)):
+            require(args.repair, "worktree moved, preview --repair --dry-run")
+            validate_links(root, old["links"])
+            print("Rebind", old["root"], "to", root)
+            if write:
+                apply(root, state, journal, old, dict(old, root=str(root), common=str(common)), [])
+            return
+        if args.add_excludes or args.prune_excludes or args.retire_missing:
+            require(not list(base.glob("tree-*.pending")), "recover pending changes first")
+            if args.retire_missing:
+                return retire_missing(root, common, base, args.retire_missing, write)
+            return exclusions(root, common, base, old, args, write)
+        if args.remove and not old:
+            print("No managed installation")
+            return
+        previous = old.get("links", {})
+        targets = {}
+        after = dict(active=not args.remove, root=str(root), root_id=identity(root), common=str(common), links={})
+        if not args.remove:
+            choice = select(args, cfg, root, entry, old)
+            after.update(choice)
+            profile = choice["profile"]
+            print(root, old.get("profile", "unassigned"), "->", profile, choice["mode"], choice["pin"] or "")
+            if args.snapshot:
+                return snapshot(cfg, root, profile, args.snapshot)
+            if choice["pin"]:
+                targets = pin_map(choice["pin"], profile, root)
+            else:
+                targets = source_map(cfg, profile, root)
+            after["digests"] = {rel: digest(src) for rel, src in targets.items()}
+        paths = tracked(root)
+        changes = []
+        for rel in sorted(previous.keys() | targets.keys()):
+            target = str(targets[rel]) if rel in targets else None
+            seen, change = ownership(root, rel, previous.get(rel), target, paths)
+            if change:
+                print("remove" if not target else "replace" if seen else "create", rel, target or "")
+                changes.append((rel, seen, target))
+            elif seen:
+                after["links"][rel] = seen
+        if targets:
+            collisions(root, targets, previous)
+        changed = previous.keys() != targets.keys() or any(previous[k][0] != str(targets[k])
+                                                          for k in previous.keys() & targets.keys())
+        if args.check:
+            require(old and not changes and not changed, "installation differs, inspect preview")
+            validate_links(root, previous)
+        if old and args.ensure:
+            require(not changed, "selection changed, preview --repair --dry-run")
+        if write and (changes or after != {k:v for k,v in old.items() if k != "transaction"}):
+            apply(root, state, journal, record, after, changes)
+        print(len(targets), "selected paths,", len(changes), "link changes")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_mutually_exclusive_group()
+    for name in ACTIONS:
+        actions.add_argument("--" + name, action="store_true")
+    actions.add_argument("--retire-missing", type=Path, metavar="OLD_PATH")
+    actions.add_argument("--snapshot", metavar="ID")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--mode", choices=["live", "pinned"])
+    parser.add_argument("--pin")
+    parser.add_argument("--profile")
+    parser.add_argument("--reassign", action="store_true")
+    parser.add_argument("path")
+    args = parser.parse_args()
+    require(not args.reassign or args.profile and args.repair, "use --repair --reassign --profile")
+    if args.remove or args.recover or args.add_excludes or args.prune_excludes or args.retire_missing:
+        require(not (args.mode or args.pin or args.profile), "selection flags not allowed with this action")
+    require(not args.snapshot or not (args.dry_run or args.pin or args.mode),
+            "snapshot copies live inputs into a new pin, without selection flags")
+    run(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as e:
+        sys.exit(e.output.decode(errors="replace").strip())
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as e:
+        sys.exit(f"setup-project: {e}")

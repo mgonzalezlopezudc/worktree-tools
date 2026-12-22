@@ -1,0 +1,116 @@
+# Open an INET or ARDORA worktree
+
+Use `worktree-open PATH` for development. It installs or checks the selected links, then opens a new VS Code window. For terminal work run `setup-project --ensure PATH` before starting Codex. Both commands require the worktree root. Start a fresh session after changing skills.
+
+```bash
+cd "$HOME/workspace/ardora"
+git worktree add ../ardora-study -b study
+worktree-open ../ardora-study
+setup-project --check ../ardora-study
+```
+
+A plain Git checkout stays untouched. The old `~/bin/setup-worktrees.sh` now prints usage or previews its explicit arguments. No hook, automatic direnv approval or archive copy runs.
+
+## Installation and trust
+
+This host uses Linux, Git, Bash, system Python 3.11+ with PyYAML and a VS Code `code` command. The sibling collections are `inet-skills`, `ardora-skills`, `simulation-skills` and `standards-tools`. The two existing repositories have already been registered. A new clone needs a separate trust decision. Inspect the paths and rerun the configuration command with `--apply` to register them. A regular linked worktree inherits its registration. Registering another clone preserves existing profile paths and snapshot inputs. Review the printed configuration before applying it.
+
+```bash
+cd "$HOME/workspace"
+python3 worktree-tools/configure.py --inet inet --ardora ardora
+```
+
+The configuration lives at `~/.config/worktree-tools/config.json`. Commands in `~/bin` link to this collection's `bin/`, the shared standards processor and INET's feature validator. Ownership records, journals and pins live in `~/.local/state/worktree-tools/`. The tools respect XDG configuration and state locations. Keep these records when relocating a checkout. Review a changed common Git directory before updating the registration.
+
+## Routine operations
+
+| Command with root path last | Effect |
+|---|---|
+| `setup-project PATH` | Preview the selection. |
+| `setup-project --ensure PATH` | Install missing links for the selected profile. |
+| `setup-project --check PATH` | Check installed paths and show separate tool warnings. |
+| `setup-project --repair --dry-run PATH` | Inspect target changes. Remove `--dry-run` to reconcile. After a move, rebind first and inspect again. |
+| `setup-project --recover PATH` | Inspect the pending transaction and undo unpublished work or finish committed cleanup. Stop on conflicts. |
+| `setup-project --remove PATH` | Remove verified links before retiring a tree. Keep sources and local settings. |
+
+Check after switching branches or rebasing. Leave tracked paths alone. If Git removed an ignored link, restore it with `--ensure` once the destination is vacant again. Stop other writers during setup. Installer locks coordinate installer processes only.
+
+Links use absolute paths. Avoid staging them. Preview `setup-project --add-excludes --dry-run PATH` before choosing to add exact local Git ignore rules. The rules affect all worktrees of that repository. Use `--prune-excludes` separately to remove released rules. Existing user exclusions stay intact. If a managed marker or rule changed or appears twice, review the file and restore each owned pair to its original lines before retrying. Checks include nested skills in Git-ignored directories because Codex can discover them. The preview lists exact changes. If a Git negation keeps a managed path visible, the installer reports the conflicting rule and leaves the exclusion file untouched.
+
+The default INET selection includes the shared simulation methods and omits specialist settings, JANUS and the optional walkthrough. To select the walkthrough use `--repair --reassign --profile inet-walkthrough` on an existing installation with the tracked analyzer files. ARDORA uses `ardora-default`. Missing runners require their own environment. Check the actual libraries before simulation. A sibling INET checkout can have different visualization features even at the expected revision.
+
+## Retire a linked worktree
+
+While the tree exists, run `setup-project --remove PATH` before `git worktree remove PATH`. Keep shared exclusions until you have reviewed the remaining trees.
+
+If Git already removed the tree, use its original absolute path and an existing checkout of the same repository. The command retires only the ownership record. It refuses occupied or registered paths, a surviving private Git directory and pending changes. For a moved tree use `--repair` at its new location instead.
+
+```bash
+cd "$HOME/workspace/ardora"
+old="$HOME/workspace/ardora-study"
+setup-project --retire-missing "$old" --dry-run .
+setup-project --retire-missing "$old" .
+setup-project --prune-excludes --dry-run .
+```
+
+Review the proposed rules before running `setup-project --prune-excludes .`.
+
+## Simulation environments
+
+For INET, activate OMNeT++ and the current checkout in the same shell as the tests. This host has `opp_repl` revision `6da59a87` from the INET CI branch `github_ci` installed in `~/omnetpp/.venv`. A shell without that environment can report missing runners.
+
+```bash
+cd "$HOME/workspace/inet"
+source "$HOME/omnetpp/setenv" -q && source ./setenv -q
+setup-project --check .
+```
+
+For ARDORA, use the worktree's helper. An explicit `INET_ROOT` takes precedence over the registered dependency, then the helper falls back to the sibling `inet`. Clear any inherited override to use the registration. If `ARDORA_ROOT` selects another checkout, unset it or pass `--root PATH` to the helper before the command to select that tree deliberately.
+
+```bash
+cd "$HOME/workspace/ardora"
+run="$PWD/.agents/skills/ardora-simulation/scripts/with-ardora"
+cd tutorials/maritime
+env -u INET_ROOT "$run" ardora --release -u Cmdenv -c Step1 -r 0 --result-dir="$(mktemp -d)"
+```
+
+This host has separate release and debug libraries at INET revision `fc85ff93b4` with `VisualizationOsg` enabled. The main INET checkout keeps its own feature selection. To rebuild the separate dependency, activate OMNeT++ and source that clone's `./setenv -q` from its root, then run `make makefiles && make -j4 MODE=release && make -j4 MODE=debug`. To change the registration, preview the command below and repeat with `--apply`. The selection applies to all linked ARDORA worktrees. Check compatibility again when changing branches.
+
+```bash
+cd "$HOME/workspace"
+python3 worktree-tools/configure.py --ardora ardora \
+    --ardora-inet-root "$HOME/.local/share/worktree-tools/inet-fc85ff93b4-osg"
+```
+
+Each ARDORA worktree needs its own build for the selected mode. From its root, with any inherited `INET_ROOT` cleared, verify debug operation with the following commands. For release, substitute `release` in both commands that set `MODE`.
+
+```bash
+run="$PWD/.agents/skills/ardora-simulation/scripts/with-ardora"
+"$run" make -j4 MODE=debug
+MODE=debug "$run" tests/run-test tests/unit/VdesSlotClock_1.test
+```
+
+## Snapshots
+
+```bash
+setup-project --snapshot study-v1 .
+setup-project --repair --mode pinned --pin study-v1 .
+setup-project --check .
+setup-project --repair --mode live .
+```
+
+Snapshot creation copies selected resources and records digests of the configured external inputs. The digest excludes the top-level `.git` entry of each external input so that Git bookkeeping alone cannot invalidate a pin. It does not duplicate the archives. Restore matching inputs if they change. The check rejects a missing or changed manifest checksum, stale content and inherited standards overrides. A checksum detects accidental edits. Keep the snapshot and checksum in trusted storage. Recreate older snapshots without checksums from verified sources under a fresh ID. It runs at setup and check time. Preserve the selected input versions and record the simulator, Python environment, model builds, study configuration and personal skills separately. A pin alone cannot freeze the entire machine.
+
+ARDORA snapshots require exactly one canonical input directory named `ardora-standards` and one named `standards-tools`. The copied lookup helper uses those paths even if the shell environment changes later. Clear standards overrides before `--check`. Recreate older ARDORA snapshots that lack bound paths under a new ID. Input content is verified at setup and check time. Run the check again before relying on an archive that may have changed.
+
+## Rehearsal and rollback
+
+If `--recover` reports an ambiguous addition, inspect the reported link and the worktree's pending journal. A crash may have occurred before the installer recorded ownership. Preserve the entry by moving it to a vacant backup location outside the managed directories after confirming its identity and checking Git status. Run `--recover` again, then inspect the preview before reinstalling. Never delete an uncertain entry or edit the journal to force recovery.
+
+Use `python3 migrate-inet.py PATH --revision SHA` to compare a legacy deployment against its original inet-skills revision. With `--apply` the command archives the verified skills, scripts, references and schemas in the state directory on the same filesystem. Keep the printed backup path. It leaves local instructions, bindings, settings, tools and archives in place. If interrupted, inspect the backup record and restore the moved entries before retrying.
+
+For rollback, remove managed links first. Preview `python3 migrate-inet.py PATH --restore BACKUP` and add `--apply` only after verifying the destination. The restore refuses unexpected entries. Never run the archived recursive setup script on a managed tree.
+
+## Checks
+
+From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. Validate VS Code permissions independently. The sync check compares the shared sources against portable INET package copies. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
