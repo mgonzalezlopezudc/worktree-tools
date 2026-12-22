@@ -1,0 +1,57 @@
+name: Validate worktree-tools
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out worktree-tools
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: worktree-tools
+          persist-credentials: false
+      - name: Check out ardora-skills
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mgonzalezlopezudc/ardora-skills
+          ref: c2349e696e51d6c9fdfe523b9c66519027a764b1
+          path: ardora-skills
+          persist-credentials: false
+      - name: Check out standards-tools
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mgonzalezlopezudc/standards-tools
+          ref: e4da844504517445bc04e043f7ecd7dbbe3a527e
+          path: standards-tools
+          persist-credentials: false
+      - name: Check out simulation-skills
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mgonzalezlopezudc/simulation-skills
+          ref: 6a52e9e3f40f9c68eeab5aa4cfb27081584190b3
+          path: simulation-skills
+          persist-credentials: false
+      - name: Check out inet-skills
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mgonzalezlopezudc/inet-skills
+          ref: ead21b496db6012e9f192d40e937cc4e8b5bd23e
+          path: inet-skills
+          persist-credentials: false
+      - name: Ensure system Python can run the installer
+        run: |
+          if ! /usr/bin/python3 -c 'import yaml'; then
+            sudo apt-get update
+            sudo apt-get install -y python3-yaml
+          fi
+      - name: Test installation, profiles, relocation and rollback
+        run: /usr/bin/python3 -B -m unittest discover -s worktree-tools/tests -v
+      - name: Compare portable INET copies with shared sources
+        run: python3 -B worktree-tools/sync-bundles.py
