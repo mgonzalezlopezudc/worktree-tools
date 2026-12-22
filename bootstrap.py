@@ -84,7 +84,7 @@ def main():
 
     links = {name: HERE / "bin" / name for name in ("setup-project", "worktree-open", "setup-worktrees.sh")}
     links["inet_spec"] = ws / "inet-skills/bin/inet_spec"
-    links["inet_process_standards"] = ws / "standards-tools/bin/inet_process_standards"
+    links["process-standards"] = ws / "standards-tools/bin/process-standards"
     planned = []
     for name, revision in pins.items():
         if not re.fullmatch("[0-9a-f]{40}", revision):
@@ -117,6 +117,11 @@ def main():
                 parser.error(f"occupied command {dst}")
         else:
             print("Link", dst, "->", src)
+    legacy = commands / "inet_process_standards"
+    old_target = ws / "standards-tools/bin" / legacy.name
+    migrate = legacy.is_symlink() and legacy.readlink() == old_target
+    if migrate:
+        print("Remove superseded link", legacy)
     print("Configure", installer["CONFIG"], shlex.join(map(str, configure[2:])))
     for root in projects:
         print("Ensure and check", root)
@@ -155,6 +160,8 @@ def main():
                 parser.error(f"changed command {dst}")
         else:
             dst.symlink_to(src)
+    if migrate and legacy.is_symlink() and legacy.readlink() == old_target:
+        legacy.unlink()
     os.environ["PATH"] = str(commands) + os.pathsep + os.environ["PATH"]
     for root in projects:
         run(PROJECT, "--ensure", root)

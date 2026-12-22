@@ -30,7 +30,7 @@ class Worktrees(unittest.TestCase):
         cfg = json.loads(self.config.read_text())
         self.archive = self.base / "other user's workspace/ardora-standards"
         self.archive.mkdir(parents=True)
-        self.processor = self.archive.parent / "standards-tools/bin/inet_process_standards"
+        self.processor = self.archive.parent / "standards-tools/bin/process-standards"
         self.processor.parent.mkdir(parents=True)
         self.processor.write_text("#!/bin/sh\necho 'corpus=ready format=test extractor=fresh output=here'\n"
                                   "echo 'fresh itu-r-m1371-6 pages=1'\n")
@@ -220,7 +220,7 @@ class Worktrees(unittest.TestCase):
         inet = self.base / "inet-skills"
         for root in (self.base / "standards-tools", inet):
             (root / "bin").mkdir(parents=True)
-            (root / "bin/inet_process_standards").touch()
+            (root / "bin/process-standards").touch()
         for root in (shared, inet / ".agents"):
             skill = root / "skills/new-method"
             skill.mkdir(parents=True)
@@ -235,12 +235,12 @@ class Worktrees(unittest.TestCase):
         script = self.base / "worktree-tools/sync-bundles.py"
         script.parent.mkdir()
         shutil.copyfile(TOOLS / script.name, script)
-        source = self.base / "standards-tools/bin/inet_process_standards"
+        source = self.base / "standards-tools/bin/process-standards"
         project = self.base / "inet-skills"
         shared = self.base / "simulation-skills"
         shared.mkdir()
         (shared / "profile.json").write_text('{"skills": {}}')
-        target = project / "bin/inet_process_standards"
+        target = project / "bin/process-standards"
         for path in (source, target):
             path.parent.mkdir(parents=True)
             path.write_text("original")

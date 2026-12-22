@@ -21,14 +21,14 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/ardora-skills
-          ref: 081f41a9515691eb6d2047651cd61466f21506cf
+          ref: 4da90db0ec85a971a38d70fe3b8d4ffc046bb048
           path: ardora-skills
           persist-credentials: false
       - name: Check out standards-tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/standards-tools
-          ref: b272da0da04f3331d880cc15e48a384d8c31ab67
+          ref: 2e5a63882d30258ff94bd49f482b0b4ac6065894
           path: standards-tools
           persist-credentials: false
       - name: Check out simulation-skills
@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: c2fb56aac28ae8535556b12e3c23779899762906
+          ref: 59a95e0746971f5d44ba2f78f30a8fcb66a270c0
           path: inet-skills
           persist-credentials: false
       - name: Ensure system Python can run the installer

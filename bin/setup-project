@@ -246,7 +246,7 @@ def lookup_bindings(inputs):
         return path
 
     archive = directory("ardora-standards")
-    processor = directory("standards-tools") / "bin/inet_process_standards"
+    processor = directory("standards-tools") / "bin/process-standards"
     require(processor.is_file() and os.access(processor, os.X_OK), f"missing processor {processor}")
     return ("readonly ARDORA_STANDARDS_ROOT=" + shlex.quote(str(archive)) + "\n"
             "readonly ARDORA_STANDARDS_PROCESSOR=" + shlex.quote(str(processor)) + "\n")

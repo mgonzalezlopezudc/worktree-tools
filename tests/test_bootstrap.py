@@ -63,11 +63,19 @@ class BootstrapTests(unittest.TestCase):
         self.install("--apply")
         link = self.project / ".agents/skills/ardora-native-tests"
         original = link.lstat().st_ino
+        old = self.commands / "inet_process_standards"
+        old.symlink_to(self.workspace / "standards-tools/bin" / old.name)
+        self.install()
+        self.assertTrue(old.is_symlink())
         self.install("--apply")
+        self.assertFalse(old.is_symlink())
+        old.symlink_to(self.home / "other")
+        self.install("--apply")
+        self.assertTrue(old.is_symlink())
         self.assertEqual(link.lstat().st_ino, original)
         self.cmd(self.commands / "setup-project", "--check", self.project)
         self.cmd(self.commands / "inet_spec", "--help")
-        self.cmd(self.commands / "inet_process_standards", "--help")
+        self.cmd(self.commands / "process-standards", "--help")
 
     def test_update_and_rollback(self):
         self.install("--apply")

@@ -15,7 +15,7 @@ A plain Git checkout stays untouched. The compatibility command `setup-worktrees
 
 ## Install on a new machine
 
-Use Linux with Git, Bash, GNU coreutils and Python 3.11 or newer. The installer uses `/usr/bin/python3` with PyYAML. The commands on `PATH` use `python3` with PyYAML and jsonschema. On Ubuntu 24.04 these dependencies are available through `sudo apt install git python3 python3-yaml python3-jsonschema`. Install VS Code's `code` command for `worktree-open`. Simulator builds, OMNeT++ test runners and document archives are separate.
+Use Linux with Git, Bash, GNU coreutils and Python 3.11 or newer. The installer uses `/usr/bin/python3` with PyYAML. The commands on `PATH` use `python3` with PyYAML and jsonschema. On Ubuntu 24.04 these dependencies are available through `sudo apt install git python3 python3-yaml python3-jsonschema`. Install VS Code's `code` command for `worktree-open`. Install `poppler-utils` for local PDF processing. Simulator builds, OMNeT++ test runners and document archives are separate.
 
 Run the following in Bash. Choose an absolute workspace path. Point `inet` and `ardora` at existing project roots you trust. Omit either project flag if you do not use that project. Without project flags the bootstrap installs only the tools and collection configuration.
 
@@ -58,6 +58,8 @@ git -C "$tools" switch --detach "$target"
 ```
 
 Review the preview before applying. To roll back, set `target="$previous"` and repeat from the fetch command. Both revisions must include the bootstrap. Only clean detached companions at the expected origin can switch versions. Preserve developer branches and local changes in their own clones. If a change alters the skill selection, inspect `setup-project --repair --dry-run PATH` before applying `--repair` in each affected worktree.
+
+The shared command is now `process-standards`. Bootstrap replaces the old `inet_process_standards` link only when it points directly to the previous launcher in the selected workspace. Update custom scripts to call the new command. Recreate any standards snapshots that depend on the previous processor path.
 
 Each repository updates separately. A failed transfer can leave a mixture of revisions. Repeat the same installation after fixing the reported problem or switch back to the recorded revision and repeat with `--update --apply`. Check the selected projects again before resuming work. Rolling back tools leaves archives, simulator builds and project history intact.
 
