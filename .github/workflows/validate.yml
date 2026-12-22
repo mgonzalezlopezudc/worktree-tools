@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/ardora-skills
-          ref: 3e5bcc855d30e543d6038fe7c57e2c9592664366
+          ref: 081f41a9515691eb6d2047651cd61466f21506cf
           path: ardora-skills
           persist-credentials: false
       - name: Check out standards-tools
@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/simulation-skills
-          ref: d29edb0b46530a12599650987eba752ea245221a
+          ref: f2411c79d53006a6e0587342df8863791883cf8b
           path: simulation-skills
           persist-credentials: false
       - name: Check out inet-skills
