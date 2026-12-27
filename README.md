@@ -19,6 +19,8 @@ The canonical distribution lives in `worktree-tools/skills/agent-orchestration`.
 
 Run `setup-project --ensure PATH` to refresh an existing worktree. This also replaces the managed `inet-agent-orchestration` link with `agent-orchestration` when that rename is the only selection change. Other selection changes require explicit repair.
 
+Before upgrading, bootstrap checks active pinned worktrees in the current worktree-tools state directory, including trees omitted from the command. An active legacy coordinator or a conflicting pin on the shared skill stops preview and installation before any companions change. For each reported worktree, use the previous installer to run `setup-project --repair --mode live PATH`, then repeat bootstrap. This leaves the original snapshot intact.
+
 Snapshots record the coordinator digest separately. Activation verifies the digest before linking the global skill. Older snapshots that contain a copy of `agent-orchestration` require a matching installed version. Snapshots that depend on the retired `inet-agent-orchestration` cannot be activated with this installer. Keep the original snapshot for reproduction with the old installer. For current work, create a new snapshot with `setup-project --snapshot NEW_ID PATH` and activate it with `setup-project --repair --mode pinned --pin NEW_ID PATH`.
 
 ## Install on a new machine

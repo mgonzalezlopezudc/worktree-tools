@@ -142,6 +142,12 @@ def main():
         action = "Preserve"
         print("Local orchestration differs from distribution. Compare with", source)
     print(action, skill)
+    planned_digest = installed if action == "Preserve" else shipped
+    conflicts = list(installer["incompatible_orchestration_pins"](skill, planned_digest, projects))
+    if conflicts:
+        parser.error("incompatible active orchestration snapshots in " + ", ".join(map(str, conflicts))
+                     + ". Use the previous installer to run setup-project --repair --mode live PATH "
+                     "for each tree before upgrading. Keep the original snapshots for reproduction.")
     guidance = skill.parents[1] / "AGENTS.md"
     if guidance.is_symlink():
         parser.error(f"refusing to edit linked guidance {guidance}")

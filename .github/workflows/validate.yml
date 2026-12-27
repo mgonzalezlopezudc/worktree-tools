@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: d704086722b480979fac1491b89e6ea49416e392
+          ref: 2ceae8797bb870007895cf875710b4ed4fb23650
           path: inet-skills
           fetch-depth: 0
           persist-credentials: false

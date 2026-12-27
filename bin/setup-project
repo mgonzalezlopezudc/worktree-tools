@@ -192,6 +192,23 @@ def global_skill_path():
     return home / "skills/agent-orchestration"
 
 
+def incompatible_orchestration_pins(skill, planned_digest, projects):
+    # The global installation also affects trees omitted from this bootstrap.
+    for path in sorted(STATE.glob("*/tree-*.json")):
+        record = read(path)
+        if not record.get("active") or record.get("mode") != "pinned":
+            continue
+        root = Path(record["root"])
+        if not root.is_dir() or identity(root) != record["root_id"]:
+            continue
+        links = record["links"]
+        expected = record.get("digests", {}).get(ORCHESTRATION)
+        shared = ORCHESTRATION in links and Path(links[ORCHESTRATION][0]) == skill.resolve()
+        if LEGACY_ORCHESTRATION in links or (
+                (shared or root in projects) and expected and expected != planned_digest):
+            yield root
+
+
 def orchestration_source():
     skill = global_skill_path()
     if not os.path.lexists(skill):
