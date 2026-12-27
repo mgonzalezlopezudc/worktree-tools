@@ -16,6 +16,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: worktree-tools
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out ardora-skills
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -23,6 +24,7 @@ jobs:
           repository: mgonzalezlopezudc/ardora-skills
           ref: 02b76765bac2295f8a22c36a6ec8c4c8e59de9cf
           path: ardora-skills
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out standards-tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -30,6 +32,7 @@ jobs:
           repository: mgonzalezlopezudc/standards-tools
           ref: 11693432424445163920a63af4bed726195719f4
           path: standards-tools
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out simulation-skills
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -37,13 +40,15 @@ jobs:
           repository: mgonzalezlopezudc/simulation-skills
           ref: f2411c79d53006a6e0587342df8863791883cf8b
           path: simulation-skills
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out inet-skills
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: 52fe0ef7a7142412914109ceb053e49838187a76
+          ref: d704086722b480979fac1491b89e6ea49416e392
           path: inet-skills
+          fetch-depth: 0
           persist-credentials: false
       - name: Ensure system Python can run the installer
         run: |

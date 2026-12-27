@@ -182,6 +182,7 @@ def expand(profiles, name, stack=()):
 
 
 ORCHESTRATION = ".agents/skills/agent-orchestration"
+LEGACY_ORCHESTRATION = ".agents/skills/inet-agent-orchestration"
 SHIPPED_SKILL = Path(__file__).resolve().parents[1] / "skills/agent-orchestration"
 
 
@@ -297,6 +298,8 @@ def pin_map(pin, profile, root):
     for raw, expected in record["inputs"].items():
         require(digest(Path(raw), external=True) == expected, f"pinned input drift {raw}")
     links = {rel: checked(base / "content", rel) for rel in record["links"]}
+    require(LEGACY_ORCHESTRATION not in links,
+            "snapshot requires inet-agent-orchestration: create a new snapshot from updated skills")
     source = orchestration_source()
     expected = record.get("orchestration_sha256")
     # Older INET snapshots included a private copy. Never expose two different versions.
@@ -311,6 +314,7 @@ def pin_map(pin, profile, root):
 def snapshot(cfg, root, profile, pin):
     require(NAME.fullmatch(pin), "invalid pin")
     links = source_map(cfg, profile, root)
+    require(LEGACY_ORCHESTRATION not in links, "update inet-skills before creating a snapshot")
     links.pop(ORCHESTRATION, None)
     orchestration = digest(orchestration_source())
     parent = STATE / "pins"
@@ -673,6 +677,7 @@ def run(args):
                 targets = pin_map(choice["pin"], profile, root)
             else:
                 targets = source_map(cfg, profile, root)
+                require(LEGACY_ORCHESTRATION not in targets, "update inet-skills before setup")
                 targets[ORCHESTRATION] = orchestration_source()
             after["digests"] = {rel: digest(src) for rel, src in targets.items()}
         paths = tracked(root)
@@ -694,8 +699,10 @@ def run(args):
             require(old and not changes and not changed, "installation differs, inspect preview")
             validate_links(root, previous)
         if old and args.ensure:
-            # Bootstrap may just have installed the global copy. Ownership was checked above.
-            require(changed <= {ORCHESTRATION}, "selection changed, preview --repair --dry-run")
+            # Only the managed, one-for-one rename can remove a link during ensure.
+            rename = (choice["mode"] == "live" and LEGACY_ORCHESTRATION in previous
+                      and ORCHESTRATION not in previous and changed == {LEGACY_ORCHESTRATION, ORCHESTRATION})
+            require(rename or changed <= {ORCHESTRATION}, "selection changed, preview --repair --dry-run")
         if write and (changes or after != {k:v for k,v in old.items() if k != "transaction"}):
             apply(root, state, journal, record, after, changes)
         print(len(targets), "selected paths,", len(changes), "link changes")

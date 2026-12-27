@@ -17,7 +17,9 @@ Every registered profile uses `agent-orchestration` for delegation and independe
 
 The canonical distribution lives in `worktree-tools/skills/agent-orchestration`. Bootstrap records its installed digest in `.worktree-tools-orchestration.sha256` under the Codex home. A later installation upgrades an unchanged managed copy and preserves a customized or unrecognized copy with a diagnostic. An identical existing copy receives a receipt. Keep the portable INET copy synchronized. The profile tests compare the two distributions.
 
-Run `setup-project --ensure PATH` to refresh an existing worktree. Only the coordinator link can change automatically when a skill source changes. Other selection changes require explicit repair. Snapshot creation records the coordinator digest separately. Activation verifies that digest and links the same coordinator Codex discovers globally. If it differs, restore the matching version or create a new snapshot. For older snapshots, setup checks any embedded coordinator against the installed version before using the external copy.
+Run `setup-project --ensure PATH` to refresh an existing worktree. This also replaces the managed `inet-agent-orchestration` link with `agent-orchestration` when that rename is the only selection change. Other selection changes require explicit repair.
+
+Snapshots record the coordinator digest separately. Activation verifies the digest before linking the global skill. Older snapshots that contain a copy of `agent-orchestration` require a matching installed version. Snapshots that depend on the retired `inet-agent-orchestration` cannot be activated with this installer. Keep the original snapshot for reproduction with the old installer. For current work, create a new snapshot with `setup-project --snapshot NEW_ID PATH` and activate it with `setup-project --repair --mode pinned --pin NEW_ID PATH`.
 
 ## Install on a new machine
 
