@@ -49,5 +49,8 @@ class ProfileTests(unittest.TestCase):
 
     def test_inet_profile(self):
         skills = self.selection("inet")
+        self.assertNotIn("inet-agent-orchestration", skills)
+        coordinator = skills["agent-orchestration"]
+        self.assertEqual(INSTALLER["digest"](coordinator), INSTALLER["digest"](INSTALLER["SHIPPED_SKILL"]))
         self.assertIn("inet-project-guidance", skills)
         self.assertFalse(any(name.startswith("ardora-") for name in skills))

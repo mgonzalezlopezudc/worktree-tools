@@ -181,6 +181,26 @@ def expand(profiles, name, stack=()):
     return result
 
 
+ORCHESTRATION = ".agents/skills/agent-orchestration"
+SHIPPED_SKILL = Path(__file__).resolve().parents[1] / "skills/agent-orchestration"
+
+
+def global_skill_path():
+    home = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+    require(home.is_absolute(), "CODEX_HOME must be absolute")
+    return home / "skills/agent-orchestration"
+
+
+def orchestration_source():
+    skill = global_skill_path()
+    if not os.path.lexists(skill):
+        skill = SHIPPED_SKILL
+    require(skill.is_dir() and not skill.is_symlink(), f"expected independent skill directory {skill}")
+    require(skill_name(skill / "SKILL.md") == skill.name, f"skill name mismatch {skill}")
+    require((skill / "references/platform-bindings.md").is_file(), f"missing platform bindings in {skill}")
+    return skill.resolve(strict=True)
+
+
 def source_map(cfg, profile, root):
     project = Path(cfg["profiles"][profile]).resolve(strict=True)
     shared = Path(cfg["shared"]).resolve(strict=True)
@@ -276,18 +296,30 @@ def pin_map(pin, profile, root):
             git(root, "ls-files", "--error-unmatch", "--", path)
     for raw, expected in record["inputs"].items():
         require(digest(Path(raw), external=True) == expected, f"pinned input drift {raw}")
-    return {rel: checked(base / "content", rel) for rel in record["links"]}
+    links = {rel: checked(base / "content", rel) for rel in record["links"]}
+    source = orchestration_source()
+    expected = record.get("orchestration_sha256")
+    # Older INET snapshots included a private copy. Never expose two different versions.
+    if ORCHESTRATION in links:
+        expected = digest(links[ORCHESTRATION])
+    if expected is not None:
+        require(digest(source) == expected, "orchestration drift: restore the matching skill or create a new pin")
+    links[ORCHESTRATION] = source
+    return links
 
 
 def snapshot(cfg, root, profile, pin):
     require(NAME.fullmatch(pin), "invalid pin")
     links = source_map(cfg, profile, root)
+    links.pop(ORCHESTRATION, None)
+    orchestration = digest(orchestration_source())
     parent = STATE / "pins"
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest = parent / pin
     require(not os.path.lexists(dest), "pin already exists")
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         base = Path(tmp)
+        (base / "content").mkdir()
         for rel, src in links.items():
             out = base / "content" / rel
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -304,6 +336,7 @@ def snapshot(cfg, root, profile, pin):
             require(header == "#!/usr/bin/env bash", "unexpected lookup interpreter")
             lookup.write_text(header + "\n" + lookup_bindings(inputs) + body)
         save(base / "manifest.json", dict(profile=profile, links=list(links), inputs=inputs,
+                                         orchestration_sha256=orchestration,
                                          sha256=digest(base / "content")))
         checksum = digest(base / "manifest.json")
         atomic(base / "manifest.sha256", (checksum + "\n").encode(), 0o400)
@@ -640,6 +673,7 @@ def run(args):
                 targets = pin_map(choice["pin"], profile, root)
             else:
                 targets = source_map(cfg, profile, root)
+                targets[ORCHESTRATION] = orchestration_source()
             after["digests"] = {rel: digest(src) for rel, src in targets.items()}
         paths = tracked(root)
         changes = []
@@ -653,13 +687,15 @@ def run(args):
                 after["links"][rel] = seen
         if targets:
             collisions(root, targets, previous)
-        changed = previous.keys() != targets.keys() or any(previous[k][0] != str(targets[k])
-                                                          for k in previous.keys() & targets.keys())
+        changed = (previous.keys() ^ targets.keys()) | {
+            k for k in previous.keys() & targets.keys() if previous[k][0] != str(targets[k])
+        }
         if args.check:
             require(old and not changes and not changed, "installation differs, inspect preview")
             validate_links(root, previous)
         if old and args.ensure:
-            require(not changed, "selection changed, preview --repair --dry-run")
+            # Bootstrap may just have installed the global copy. Ownership was checked above.
+            require(changed <= {ORCHESTRATION}, "selection changed, preview --repair --dry-run")
         if write and (changes or after != {k:v for k,v in old.items() if k != "transaction"}):
             apply(root, state, journal, record, after, changes)
         print(len(targets), "selected paths,", len(changes), "link changes")

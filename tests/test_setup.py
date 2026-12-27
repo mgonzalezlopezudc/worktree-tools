@@ -50,6 +50,39 @@ class Worktrees(unittest.TestCase):
     def setup(self, *args, **kwargs):
         return self.cmd(PROGRAM, *args, self.root, **kwargs)
 
+    def test_global_orchestration_for_live_profiles(self):
+        skill = self.base / ".codex/skills/agent-orchestration"
+        link = self.root / ".agents/skills/agent-orchestration"
+        self.setup("--ensure")
+        self.assertEqual(link.readlink(), TOOLS / "skills/agent-orchestration")
+        (skill / "references").mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: agent-orchestration\ndescription: Coordinate work\n---\n")
+        self.assertIn("missing platform bindings", self.setup("--repair", fail=True))
+        (skill / "references/platform-bindings.md").touch()
+        self.setup("--repair", "--dry-run")
+        self.assertEqual(link.readlink(), TOOLS / "skills/agent-orchestration")
+        self.setup("--ensure")
+        self.assertEqual(link.readlink(), skill)
+        self.setup("--check")
+        self.env["CODEX_HOME"] = str(self.base / "alternate")
+        self.setup("--repair")
+        self.assertEqual(link.readlink(), TOOLS / "skills/agent-orchestration")
+        self.assertTrue(self.link.is_symlink())
+
+    def test_pin_uses_single_external_coordinator_and_checks_drift(self):
+        import shutil
+        skill = self.base / ".codex/skills/agent-orchestration"
+        shutil.copytree(TOOLS / "skills/agent-orchestration", skill)
+        self.setup("--snapshot", "v1")
+        pin = self.base / ".local/state/worktree-tools/pins/v1"
+        rel = ".agents/skills/agent-orchestration"
+        self.assertFalse((pin / "content" / rel).exists())
+        self.setup("--ensure", "--mode", "pinned", "--pin", "v1")
+        self.assertEqual((self.root / rel).readlink(), skill)
+        self.setup("--check")
+        (skill / "references/platform-bindings.md").write_text("changed")
+        self.assertIn("orchestration drift", self.setup("--check", fail=True))
+
     def test_configure_dependency(self):
         dep = self.base / "other INET"
         command = ["python3", TOOLS / "configure.py", "--apply", "--ardora", self.root]

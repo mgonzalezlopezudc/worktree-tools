@@ -13,6 +13,12 @@ setup-project --check ../ardora-study
 
 A plain Git checkout stays untouched. The compatibility command `setup-worktrees.sh` now prints usage or previews its explicit arguments. No hook, automatic direnv approval or archive copy runs.
 
+Every registered profile uses `agent-orchestration` for delegation and independent review. Bootstrap installs the [shared skill](skills/agent-orchestration/SKILL.md) under `${CODEX_HOME:-$HOME/.codex}/skills` and adds a routing instruction to the user’s Codex `AGENTS.md` if absent. It preserves existing skill customizations. Without bootstrap, setup links to the shared skill in this repository when no user installation exists.
+
+The canonical distribution lives in `worktree-tools/skills/agent-orchestration`. Bootstrap records its installed digest in `.worktree-tools-orchestration.sha256` under the Codex home. A later installation upgrades an unchanged managed copy and preserves a customized or unrecognized copy with a diagnostic. An identical existing copy receives a receipt. Keep the portable INET copy synchronized. The profile tests compare the two distributions.
+
+Run `setup-project --ensure PATH` to refresh an existing worktree. Only the coordinator link can change automatically when a skill source changes. Other selection changes require explicit repair. Snapshot creation records the coordinator digest separately. Activation verifies that digest and links the same coordinator Codex discovers globally. If it differs, restore the matching version or create a new snapshot. For older snapshots, setup checks any embedded coordinator against the installed version before using the external copy.
+
 ## Install on a new machine
 
 Use Linux with Git, Bash, GNU coreutils and Python 3.11 or newer. The installer uses `/usr/bin/python3` with PyYAML. The commands on `PATH` use `python3` with PyYAML and jsonschema. On Ubuntu 24.04 these dependencies are available through `sudo apt install git python3 python3-yaml python3-jsonschema`. Install VS Code's `code` command for `worktree-open`. Install `poppler-utils` for local PDF processing. Simulator builds, OMNeT++ test runners and document archives are separate.

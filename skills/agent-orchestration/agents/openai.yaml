@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Orchestration"
+  short_description: "Coordinate specialist work and independent reviews"
+  default_prompt: "Use $agent-orchestration to assign independent tasks, verify the evidence, and integrate the results."

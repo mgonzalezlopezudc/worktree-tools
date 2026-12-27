@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,33 @@ def main():
     migrate = legacy.is_symlink() and legacy.readlink() == old_target
     if migrate:
         print("Remove superseded link", legacy)
+    skill = installer["global_skill_path"]()
+    source = installer["SHIPPED_SKILL"]
+    digest = installer["digest"]
+    shipped = digest(source)
+    receipt = skill.parents[1] / ".worktree-tools-orchestration.sha256"
+    if receipt.is_symlink():
+        parser.error(f"unexpected linked receipt {receipt}")
+    previous = receipt.read_text().strip() if receipt.exists() else None
+    installed = digest(installer["orchestration_source"]()) if os.path.lexists(skill) else None
+    if installed is None:
+        action = "Install"
+    elif installed == shipped:
+        action = "Keep"
+    elif installed == previous:
+        action = "Upgrade"
+    else:
+        action = "Preserve"
+        print("Local orchestration differs from distribution. Compare with", source)
+    print(action, skill)
+    guidance = skill.parents[1] / "AGENTS.md"
+    if guidance.is_symlink():
+        parser.error(f"refusing to edit linked guidance {guidance}")
+    rule = ("- In any project registered with worktree-tools, use `agent-orchestration` when deciding "
+            "how to split complex work, delegating tasks or coordinating independent review. "
+            "Follow the project's own specialist and verification instructions. Keep routine work local.")
+    if not guidance.exists() or "`agent-orchestration`" not in guidance.read_text():
+        print("Add registered project guidance to", guidance)
     print("Configure", installer["CONFIG"], shlex.join(map(str, configure[2:])))
     for root in projects:
         print("Ensure and check", root)
@@ -151,6 +179,33 @@ def main():
     for src in links.values():
         if not src.is_file() or not os.access(src, os.X_OK):
             parser.error(f"missing executable {src}")
+    if action in ("Install", "Upgrade"):
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=skill.parents[1]) as temp:
+            staged = Path(temp) / skill.name
+            shutil.copytree(source, staged)
+            if digest(staged) != shipped:
+                parser.error("orchestration source changed during installation")
+            backup = skill.parents[1] / ".worktree-tools-orchestration.backup"
+            if action == "Upgrade":
+                if os.path.lexists(backup) or digest(skill) != installed:
+                    parser.error(f"check existing backup or changed installation at {skill}")
+                skill.rename(backup)
+            elif os.path.lexists(skill) or os.path.lexists(backup):
+                parser.error(f"check existing installation or backup at {skill}")
+            try:
+                staged.rename(skill)
+            except BaseException:
+                if action == "Upgrade":
+                    backup.rename(skill)
+                raise
+            if action == "Upgrade":
+                shutil.rmtree(backup)
+    if action != "Preserve" and previous != shipped:
+        installer["atomic"](receipt, (shipped + "\n").encode())
+    if not guidance.exists() or "`agent-orchestration`" not in guidance.read_text():
+        with guidance.open("a") as stream:
+            stream.write(("\n\n" if stream.tell() else "") + rule + "\n")
     run(*configure, "--apply", stdout=subprocess.DEVNULL)
     commands.mkdir(parents=True, exist_ok=True)
     for name, src in links.items():

@@ -49,6 +49,34 @@ class BootstrapTests(unittest.TestCase):
         return self.cmd("python3", self.tools / "bootstrap.py", "--workspace", self.workspace,
                         "--bin-dir", self.commands, "--ardora", self.project, *args, fail=fail)
 
+    def test_install_and_preserve_user_orchestration(self):
+        home = self.home / "custom codex"
+        self.env["CODEX_HOME"] = str(home)
+        self.install()
+        self.assertFalse(home.exists())
+        home.mkdir()
+        guidance = home / "AGENTS.md"
+        guidance.write_text("Custom guidance")
+        self.install("--apply")
+        skill = home / "skills/agent-orchestration"
+        self.assertFalse(skill.is_symlink())
+        self.assertEqual((self.project / ".agents/skills/agent-orchestration").readlink(), skill)
+        self.assertTrue((skill / "references/platform-bindings.md").is_file())
+        entry = skill / "SKILL.md"
+        distribution = self.tools / "skills/agent-orchestration/SKILL.md"
+        distribution.write_text(distribution.read_text() + "\nUpdated assignment rules\n")
+        self.assertIn("Upgrade", self.install())
+        self.assertNotEqual(entry.read_text(), distribution.read_text())
+        self.assertIn("Upgrade", self.install("--apply"))
+        self.assertEqual(entry.read_text(), distribution.read_text())
+        self.assertIn("Keep " + str(skill), self.install("--apply"))
+        custom = entry.read_text() + "\nCustom settings\n"
+        entry.write_text(custom)
+        self.assertIn("Local orchestration differs", self.install("--apply"))
+        self.assertEqual(entry.read_text(), custom)
+        self.assertTrue(guidance.read_text().startswith("Custom guidance"))
+        self.assertEqual(guidance.read_text().count("`agent-orchestration`"), 1)
+
     def test_preview_conflict_and_repeat(self):
         self.install()
         for path in (self.workspace, self.commands, self.home / ".config", self.project / ".agents"):
