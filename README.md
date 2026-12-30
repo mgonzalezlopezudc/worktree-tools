@@ -126,7 +126,7 @@ source "$HOME/omnetpp/setenv" -q && source ./setenv -q
 setup-project --check .
 ```
 
-For ARDORA, use the worktree's helper. An explicit `INET_ROOT` takes precedence over the registered dependency, then the helper falls back to the sibling `inet`. Clear any inherited override to use the registration. If `ARDORA_ROOT` selects another checkout, unset it or pass `--root PATH` to the helper before the command to select that tree deliberately.
+For ARDORA, use the worktree's helper. Current checkouts activate both dependencies through their own `setenv`. Start in a clean shell for the checkout defaults, or supply matching `OMNETPP_ROOT` and `INET_ROOT` paths. Older checkouts that require prior framework activation use the explicit `INET_ROOT`, registered dependency or sibling `inet`, in that order. If `ARDORA_ROOT` selects another checkout, unset it or pass `--root PATH` to the helper before the command to select that tree deliberately.
 
 ```bash
 cd "$ardora"
@@ -135,7 +135,7 @@ cd tutorials/maritime
 env -u INET_ROOT "$run" ardora --release -u Cmdenv -c Step1 -r 0 --result-dir="$(mktemp -d)"
 ```
 
-This host has separate release and debug libraries at INET revision `fc85ff93b4` with `VisualizationOsg` enabled. The main INET checkout keeps its own feature selection. To rebuild the separate dependency, activate OMNeT++ and source that clone's `./setenv -q` from its root, then run `make makefiles && make -j4 MODE=release && make -j4 MODE=debug`. To change the registration, preview the command below and repeat with `--apply`. The selection applies to all linked ARDORA worktrees. Check compatibility again when changing branches.
+The legacy registration on this host uses separate release and debug libraries at INET revision `fc85ff93b4` with `VisualizationOsg` enabled. The main INET checkout keeps its own feature selection. To rebuild the separate dependency, activate OMNeT++ and source that clone's `./setenv -q` from its root, then run `make makefiles && make -j4 MODE=release && make -j4 MODE=debug`. To change the registration, preview the command below and repeat with `--apply`. The selection applies to all linked ARDORA worktrees. Check compatibility again when changing branches.
 
 ```bash
 /usr/bin/python3 "$tools/configure.py" --workspace "$ws" --ardora "$ardora" \
@@ -173,7 +173,7 @@ For rollback, remove managed links first. Preview `python3 migrate-inet.py PATH 
 
 ## Checks
 
-From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. Validate VS Code permissions independently. The sync check compares the processor and every skill declared in `simulation-skills/profile.json` against the portable INET copies. Edit shared methods in `simulation-skills` and keep project launchers, evidence boundaries and reporting rules in the consumer skills. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
+From this directory run `python3 -B -m unittest discover -s tests -v`, `python3 discovery.py ../inet ../ardora` and `python3 sync-bundles.py`. The discovery check first verifies each managed installation, then queries the installed Codex app-server without starting a conversation. It checks each expected name against the resolved target of its workspace link and reports duplicate enabled names across the whole catalog with paths and file hashes. For task selection and completion checks, use the [skill evaluation cases](tests/skill-evaluations.md). Validate VS Code permissions independently. The sync check compares the processor and every skill declared in `simulation-skills/profile.json` against the portable INET copies. Edit shared methods in `simulation-skills` and keep project launchers, evidence boundaries and reporting rules in the consumer skills. Use `--apply` only on reviewed changes with clean destinations. The sync command stops on bundle-only files, staged changes and local deletions. Review those differences separately.
 
 For an alternate workspace pass `--workspace "$ws"` to `sync-bundles.py`. The test suite expects the four sibling repositories beside `worktree-tools`.
 
