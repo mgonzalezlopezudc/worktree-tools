@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/standards-tools
-          ref: 11693432424445163920a63af4bed726195719f4
+          ref: dad90423c1c2e6c603711a0b0e4f409986e80ee8
           path: standards-tools
           fetch-depth: 0
           persist-credentials: false
@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/simulation-skills
-          ref: ca8f15ebbe68584bb5d3d3a633fddad9cc956f1f
+          ref: e0d1750efcd0409a6ea2a37538f650362b6bfe1c
           path: simulation-skills
           fetch-depth: 0
           persist-credentials: false
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mgonzalezlopezudc/inet-skills
-          ref: 7a814d8c4ea7b62e80c03cee1f2204f9d55f9c01
+          ref: a7284e7439ea75e4a13ee51f7dd7466bb662581a
           path: inet-skills
           fetch-depth: 0
           persist-credentials: false
