@@ -57,9 +57,19 @@ def main():
     cfg = installer["read"](installer["CONFIG"], {})
     if Path(cfg.get("shared", ws / "simulation-skills")).resolve() != ws / "simulation-skills":
         parser.error("shared skills use another workspace, choose a separate XDG_CONFIG_HOME")
+    # A relocated collection can retain a sibling link for existing tools.
+    # Only the independently registered absolute checkout may be updated.
+    ardora_skills = ws / "ardora-skills"
+    if ardora_skills.is_symlink():
+        registered = cfg.get("profiles", {}).get("ardora-default")
+        if not registered or str(ardora_skills.resolve(strict=True)) != registered:
+            parser.error(f"unexpected checkout {ardora_skills}")
+        ardora_skills = Path(registered)
     for key in ("ardora-default", "inet-default", "inet-walkthrough", "rodas-default"):
         family = key.split("-")[0]
         expected = HERE / "profiles" / family if family == "rodas" else ws / (family + "-skills")
+        if key == "ardora-default":
+            expected = ardora_skills
         current = cfg.get("profiles", {}).get(key, expected)
         if Path(current).resolve() != expected:
             parser.error(f"existing {key} uses {current}, choose a separate XDG_CONFIG_HOME")
@@ -92,7 +102,7 @@ def main():
     for name, revision in pins.items():
         if not re.fullmatch("[0-9a-f]{40}", revision):
             parser.error(f"invalid revision for {name}")
-        path = ws / name
+        path = ardora_skills if name == "ardora-skills" else ws / name
         url = GITHUB + name + ".git"
         if not os.path.lexists(path):
             print("Clone", path, revision)

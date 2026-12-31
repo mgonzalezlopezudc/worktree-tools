@@ -20,10 +20,20 @@ if args.ardora_inet_root and not args.ardora:
 ws = args.workspace.resolve()
 cfg = tool["read"](tool["CONFIG"], {"profiles": {}, "repositories": {}, "remotes": {}})
 cfg.setdefault("shared", str(ws / "simulation-skills"))
-cfg.setdefault("inputs", [str(ws / p) for p in ("standards-tools", "ardora-standards", "inet-standards",
-                                       "inet-skills/bin/inet_spec", "inet-skills/python/inet/spec")])
+if "inputs" not in cfg:
+    # Snapshots hash the archive itself, even when it moved to another disk.
+    cfg["inputs"] = [
+        str(ws / "standards-tools"),
+        str((ws / "ardora-standards").resolve()),
+        str(ws / "inet-standards"),
+        str(ws / "inet-skills/bin/inet_spec"),
+        str(ws / "inet-skills/python/inet/spec"),
+    ]
 for family in ("inet", "ardora", "rodas"):
     project = here / "profiles" / family if family == "rodas" else ws / (family + "-skills")
+    if family == "ardora":
+        # Bootstrap checks the workspace link against this registered target.
+        project = Path(cfg["profiles"].get("ardora-default", project)).resolve()
     spec = tool["read"](project / "worktree-profile.json")
     for profile in spec["profiles"]:
         cfg["profiles"].setdefault(profile, str(project))

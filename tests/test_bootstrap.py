@@ -142,6 +142,35 @@ class BootstrapTests(unittest.TestCase):
         self.cmd(self.commands / "inet_spec", "--help")
         self.cmd(self.commands / "process-standards", "--help")
 
+    def test_relocated_ardora_skills(self):
+        self.install("--apply")
+        sibling = self.workspace / "ardora-skills"
+        moved = self.home / "other disk" / sibling.name
+        moved.parent.mkdir()
+        sibling.rename(moved)
+        sibling.symlink_to(moved)
+        self.assertIn("unexpected checkout", self.install(fail=True))
+
+        archive = moved.parent / "ardora-standards"
+        archive.mkdir()
+        (self.workspace / archive.name).symlink_to(archive)
+        (self.workspace / "inet-standards").mkdir()
+        self.env["XDG_CONFIG_HOME"] = str(self.home / "fresh config")
+        configure = ("python3", self.tools / "configure.py", "--workspace", self.workspace,
+                     "--ardora", self.project)
+        cfg = json.loads(self.cmd(*configure))
+        self.assertEqual(cfg["profiles"]["ardora-default"], str(moved))
+        self.assertIn(str(archive), cfg["inputs"])
+        self.assertEqual(json.loads(self.cmd(*configure, "--apply")), cfg)
+        setup = self.commands / "setup-project"
+        self.cmd(setup, "--repair", self.project)
+        self.assertIn("Keep " + str(moved), self.install("--apply"))
+        self.cmd(setup, "--check", self.project)
+        self.cmd(setup, "--snapshot", "relocated", self.project)
+        sibling.unlink()
+        sibling.symlink_to(self.workspace / "inet-skills")
+        self.assertIn("unexpected checkout", self.install("--update", "--apply", fail=True))
+
     def test_update_and_rollback(self):
         self.install("--apply")
         name = "ardora-skills"

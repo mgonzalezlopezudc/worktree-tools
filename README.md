@@ -83,6 +83,10 @@ A regular linked worktree inherits its registration. To register another clone w
 
 The configuration lives at `~/.config/worktree-tools/config.json`. Commands in the selected bin directory link to this collection's `bin/`, the shared standards processor and INET's feature validator. Ownership records, journals and pins live in `~/.local/state/worktree-tools/`. The tools respect XDG configuration and state locations. Keep these records when relocating a checkout. Review a changed common Git directory before updating the registration.
 
+If you move `ardora-skills` and `ardora-standards` to another disk, leave symlinks at their original locations under `$ws`. For a fresh registration, preview and apply `configure.py` as shown above before running bootstrap. The preview should show the resolved skills directory in `profiles.ardora-default` and the resolved archive directory in `inputs`. Bootstrap checks that the skills link still points to the registered checkout.
+
+Existing registrations keep their settings. After a move, update those two paths in the configuration and run `setup-project --repair --dry-run PATH` followed by `setup-project --repair PATH` for each managed ARDORA worktree. The live lookup helper looks for `standards-tools` beside the relocated skills directory. Link it there or set `ARDORA_STANDARDS_PROCESSOR` to the processor executable.
+
 ### Register RODAS
 
 The bundled `rodas-default` profile selects six shared simulation skills for conformance, fixture review, run checks, event logs, result analysis and plotting. RODAS supplies its own tracked skills and project instructions.
