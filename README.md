@@ -1,4 +1,4 @@
-# Open an INET or ARDORA worktree
+# Open an INET, ARDORA or RODAS worktree
 
 For a new installation, start with [Install on a new machine](#install-on-a-new-machine). The examples use the Bash variables defined there.
 
@@ -27,7 +27,7 @@ Snapshots record the coordinator digest separately. Activation verifies the dige
 
 Use Linux with Git, Bash, GNU coreutils and Python 3.11 or newer. The installer uses `/usr/bin/python3` with PyYAML. The commands on `PATH` use `python3` with PyYAML and jsonschema. On Ubuntu 24.04 these dependencies are available through `sudo apt install git python3 python3-yaml python3-jsonschema`. Install VS Code's `code` command for `worktree-open`. Install `poppler-utils` for local PDF processing. Simulator builds, OMNeT++ test runners and document archives are separate.
 
-Run the following in Bash. Choose an absolute workspace path. Point `inet` and `ardora` at existing project roots you trust. Omit either project flag if you do not use that project. Without project flags the bootstrap installs only the tools and collection configuration.
+Run the following in Bash. Choose an absolute workspace path. Point `inet` and `ardora` at existing project roots you trust. For RODAS, include `--rodas "$ws/rodas"` in `install_args`. Omit project flags for checkouts you do not use. Without project flags the bootstrap installs only the tools and collection configuration.
 
 ```bash
 ws="$HOME/projects"
@@ -82,6 +82,32 @@ A regular linked worktree inherits its registration. To register another clone w
 ```
 
 The configuration lives at `~/.config/worktree-tools/config.json`. Commands in the selected bin directory link to this collection's `bin/`, the shared standards processor and INET's feature validator. Ownership records, journals and pins live in `~/.local/state/worktree-tools/`. The tools respect XDG configuration and state locations. Keep these records when relocating a checkout. Review a changed common Git directory before updating the registration.
+
+### Register RODAS
+
+The bundled `rodas-default` profile selects six shared simulation skills for conformance, fixture review, run checks, event logs, result analysis and plotting. RODAS supplies its own tracked skills and project instructions.
+
+With the tools already installed, preview the registration and apply it once for the repository.
+
+```bash
+ws="$HOME/workspace"
+python3 "$ws/worktree-tools/configure.py" --rodas "$ws/rodas"
+python3 "$ws/worktree-tools/configure.py" --rodas "$ws/rodas" --apply
+setup-project --ensure "$ws/rodas"
+setup-project --add-excludes --dry-run "$ws/rodas"
+```
+
+Review the listed paths, then apply the exclusions once per clone. They cover
+the managed links in every linked worktree. Without them, the untracked links
+cause `tests/run-changed` to select every native fixture. The installer already
+performs this step when you use `bootstrap.py --rodas PATH --apply`.
+
+```bash
+setup-project --add-excludes "$ws/rodas"
+worktree-open "$ws/rodas"
+```
+
+For each linked worktree, run `worktree-open .` from its root.
 
 ## Routine operations
 

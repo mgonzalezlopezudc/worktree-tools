@@ -10,6 +10,7 @@ tool = runpy.run_path(str(here / "bin/setup-project"))
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--workspace", type=Path, default=here.parent)
 parser.add_argument("--inet", type=Path)
+parser.add_argument("--rodas", type=Path)
 parser.add_argument("--ardora", type=Path)
 parser.add_argument("--ardora-inet-root", type=Path, help="preferred built INET for this ARDORA repository")
 parser.add_argument("--apply", action="store_true")
@@ -21,8 +22,8 @@ cfg = tool["read"](tool["CONFIG"], {"profiles": {}, "repositories": {}, "remotes
 cfg.setdefault("shared", str(ws / "simulation-skills"))
 cfg.setdefault("inputs", [str(ws / p) for p in ("standards-tools", "ardora-standards", "inet-standards",
                                        "inet-skills/bin/inet_spec", "inet-skills/python/inet/spec")])
-for family in ["inet", "ardora"]:
-    project = ws / (family + "-skills")
+for family in ("inet", "ardora", "rodas"):
+    project = here / "profiles" / family if family == "rodas" else ws / (family + "-skills")
     spec = tool["read"](project / "worktree-profile.json")
     for profile in spec["profiles"]:
         cfg["profiles"].setdefault(profile, str(project))
@@ -40,7 +41,7 @@ for family in ["inet", "ardora"]:
                 parser.error(f"expected a built release INET root at {dep}")
             entry["inet_root"] = str(dep)
 for url, family in {"github.com/mgonzalezlopezudc/inet":"inet", "github.com/inet-framework/inet":"inet",
-                    "github.com/mgonzalezlopezudc/ardora":"ardora"}.items():
+                    "github.com/mgonzalezlopezudc/rodas":"rodas", "github.com/mgonzalezlopezudc/ardora":"ardora"}.items():
     cfg["remotes"].setdefault(url, family)
 print(json.dumps(cfg, indent=2))
 if args.apply:

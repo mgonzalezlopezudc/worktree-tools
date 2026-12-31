@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--workspace", type=Path, default=HERE.parent)
     parser.add_argument("--bin-dir", type=Path, default=Path.home() / "bin")
     parser.add_argument("--inet", type=Path)
+    parser.add_argument("--rodas", type=Path)
     parser.add_argument("--ardora", type=Path)
     parser.add_argument("--ardora-inet-root", type=Path)
     parser.add_argument("--update", action="store_true", help="allow changing clean detached companions")
@@ -56,16 +57,17 @@ def main():
     cfg = installer["read"](installer["CONFIG"], {})
     if Path(cfg.get("shared", ws / "simulation-skills")).resolve() != ws / "simulation-skills":
         parser.error("shared skills use another workspace, choose a separate XDG_CONFIG_HOME")
-    for key in ("ardora-default", "inet-default", "inet-walkthrough"):
-        expected = ws / (key.split("-")[0] + "-skills")
+    for key in ("ardora-default", "inet-default", "inet-walkthrough", "rodas-default"):
+        family = key.split("-")[0]
+        expected = HERE / "profiles" / family if family == "rodas" else ws / (family + "-skills")
         current = cfg.get("profiles", {}).get(key, expected)
         if Path(current).resolve() != expected:
             parser.error(f"existing {key} uses {current}, choose a separate XDG_CONFIG_HOME")
 
     configure = [sys.executable, HERE / "configure.py", "--workspace", ws]
-    projects = []
+    projects = {}
     registrations = set()
-    for family in ("inet", "ardora"):
+    for family in ("inet", "ardora", "rodas"):
         checkout = getattr(args, family)
         if checkout:
             root, _, common = installer["repository"](checkout)
@@ -73,9 +75,9 @@ def main():
             if previous and (previous["family"] != family or previous["identity"] != installer["identity"](common)):
                 parser.error(f"conflicting registration for {root}")
             if common in registrations:
-                parser.error("select distinct Git repositories for INET and ARDORA")
+                parser.error("select distinct Git repositories for each project")
             registrations.add(common)
-            projects.append(root)
+            projects[root] = family
             configure.extend(["--" + family, root])
     if args.ardora_inet_root:
         dep = args.ardora_inet_root.resolve()
@@ -157,8 +159,10 @@ def main():
     if not guidance.exists() or "`agent-orchestration`" not in guidance.read_text():
         print("Add registered project guidance to", guidance)
     print("Configure", installer["CONFIG"], shlex.join(map(str, configure[2:])))
-    for root in projects:
+    for root, family in projects.items():
         print("Ensure and check", root)
+        if family == "rodas":
+            print("Add Git exclusions for managed skill links across all worktrees of", root)
     print('Shell setup: export PATH=' + shlex.quote(str(commands)) + ':"$PATH"')
     if not args.apply:
         print("Preview only. Repeat with --apply to install.")
@@ -224,8 +228,11 @@ def main():
     if migrate and legacy.is_symlink() and legacy.readlink() == old_target:
         legacy.unlink()
     os.environ["PATH"] = str(commands) + os.pathsep + os.environ["PATH"]
-    for root in projects:
+    for root, family in projects.items():
         run(PROJECT, "--ensure", root)
+        if family == "rodas":
+            # Untracked links make tests/run-changed select every native fixture.
+            run(PROJECT, "--add-excludes", root)
         run(PROJECT, "--check", root)
 
 

@@ -1,0 +1,14 @@
+{
+  "family": "rodas",
+  "profiles": {
+    "rodas-default": []
+  },
+  "shared": [
+    "omnetpp-result-analysis",
+    "omnetpp-result-plotting",
+    "omnetpp-eventlog-analysis",
+    "simulation-conformance-review",
+    "omnetpp-fixture-review",
+    "omnetpp-run-checks"
+  ]
+}

@@ -49,6 +49,43 @@ class BootstrapTests(unittest.TestCase):
         return self.cmd("python3", self.tools / "bootstrap.py", "--workspace", self.workspace,
                         "--bin-dir", self.commands, "--ardora", self.project, *args, fail=fail)
 
+    def test_rodas_shared_skills(self):
+        self.check_shared_skills("rodas", "rodas")
+
+    def check_shared_skills(self, family, name):
+        project = self.home / name
+        self.cmd("git", "init", "-q", project)
+        self.cmd("git", "-C", project, "commit", "-qm", "base", "--allow-empty")
+        self.install("--" + family, self.project, fail=True)
+        if family == "rodas":
+            self.assertIn("Add Git exclusions", self.install("--rodas", project))
+            self.assertFalse((project / ".agents").exists())
+        self.install("--" + family, project, "--apply")
+        config = json.loads((self.home / ".config/worktree-tools/config.json").read_text())
+        self.assertEqual(config["remotes"][f"github.com/mgonzalezlopezudc/{name}"], family)
+        linked = self.home / (name + " study")
+        self.cmd("git", "-C", project, "worktree", "add", "--detach", linked)
+        setup = self.commands / "setup-project"
+        self.cmd(setup, "--ensure", linked)
+        shared = self.workspace / "simulation-skills"
+        names = set(json.loads((TOOLS.parent / "simulation-skills/profile.json").read_text())["skills"])
+        for checkout in (project, linked):
+            self.assertIn(f"{family}-default", self.cmd(setup, "--check", checkout))
+            links = checkout / ".agents/skills"
+            self.assertEqual({p.name for p in links.iterdir()}, names | {"agent-orchestration"})
+            for entry in links.iterdir():
+                self.assertTrue((entry / "SKILL.md").is_file(), entry)
+            if family == "rodas":
+                self.assertEqual(self.cmd("git", "-C", checkout, "status", "--porcelain"), "")
+                local = links / "rodas-testing"
+                local.mkdir()
+                (local / "SKILL.md").touch()
+                self.assertIn("rodas-testing", self.cmd("git", "-C", checkout, "status", "--porcelain", "-uall"))
+            self.assertEqual((links / "agent-orchestration").readlink(),
+                             self.home / ".codex/skills/agent-orchestration")
+            for name in names:
+                self.assertEqual((links / name).readlink(), shared / "skills" / name)
+
     def test_install_and_preserve_user_orchestration(self):
         home = self.home / "custom codex"
         self.env["CODEX_HOME"] = str(home)
